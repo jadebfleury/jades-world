@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Jade's World</title>
     <meta name="description" content="Trabalho, vida financeira e bem-estar da Jade, num lugar só." />
-    <link rel="stylesheet" href="style.css?v=47" />
+    <link rel="stylesheet" href="style.css?v=48" />
   </head>
   <body>
     <div class="app">
@@ -48,22 +48,18 @@
 
             <div class="grid grid-2-1">
               <article class="card">
-                <header class="card-head"><h2><span class="ico" aria-hidden="true">🗓️</span>Próximos 14 dias</h2><span class="hint">tarefas, prazos, contas e paydays</span></header>
+                <header class="card-head"><h2><span class="ico" aria-hidden="true">🗓️</span>Lembretes &amp; próximos 14 dias</h2><span class="hint">marque ✓ quando resolver</span></header>
+                <form class="row-form agenda-form" id="reminder-form">
+                  <input name="text" type="text" placeholder="Escreva um lembrete…" required aria-label="Novo lembrete" />
+                  <input name="date" type="date" aria-label="Data (opcional)" />
+                  <button type="submit" class="btn btn-primary">Adicionar</button>
+                </form>
                 <ul class="agenda" id="home-agenda"></ul>
               </article>
               <div class="stack">
                 <article class="card">
                   <header class="card-head"><h2><span class="ico" aria-hidden="true">✅</span>Hábitos de hoje</h2><a class="link" href="#bem-estar">ver semana →</a></header>
                   <ul class="checklist" id="home-habits"></ul>
-                </article>
-                <article class="card">
-                  <header class="card-head"><h2><span class="ico" aria-hidden="true">📌</span>Lembretes</h2></header>
-                  <form class="row-form" id="reminder-form">
-                    <input name="text" type="text" placeholder="Novo lembrete" required aria-label="Novo lembrete" />
-                    <input name="date" type="date" aria-label="Data (opcional)" />
-                    <button type="submit" class="btn">Adicionar</button>
-                  </form>
-                  <ul class="simple-list" id="reminders"></ul>
                 </article>
               </div>
             </div>
@@ -368,6 +364,6 @@
       </main>
     </div>
 
-    <script src="app.js?v=47"></script>
+    <script src="app.js?v=48"></script>
   </body>
 </html>

@@ -1386,6 +1386,7 @@ $("reminder-form").addEventListener("submit", (e) => {
   reminders.push({ id: uid(), text: f.text.value.trim(), date: f.date.value });
   saveReminders();
   f.reset();
+  f.text.focus();
   renderHome();
 });
 
@@ -1412,29 +1413,48 @@ function renderHome() {
   // Agenda unificada: o que vence nos próximos 14 dias (e o que já passou e ficou pendente).
   const t = today(), limit = shiftDay(t, 14);
   const items = [];
-  tasks.filter((x) => x.status !== "done" && x.due && x.due <= limit).forEach((x) => items.push({ date: x.due, area: "Trabalho", key: "work", text: x.text, href: "#trabalho" }));
-  deadlines.filter((x) => x.date && x.date >= shiftDay(t, -3) && x.date <= limit).forEach((x) => items.push({ date: x.date, area: "Prazo", key: "deadline", text: x.text, href: "#trabalho" }));
-  reminders.filter((x) => x.date && x.date <= limit).forEach((x) => items.push({ date: x.date, area: "Lembrete", key: "reminder", text: x.text, href: "#visao" }));
+  tasks.filter((x) => x.status !== "done" && x.due && x.due <= limit).forEach((x) => items.push({ id: "task-" + x.id, date: x.due, area: "Trabalho", key: "work", text: x.text, href: "#trabalho", done: () => { x.status = "done"; saveTasks(); renderWork(); } }));
+  deadlines.filter((x) => !x.done && x.date && x.date >= shiftDay(t, -3) && x.date <= limit).forEach((x) => items.push({ date: x.date, area: "Prazo", key: "deadline", text: x.text, href: "#trabalho", done: () => { x.done = true; saveDeadlines(); renderWork(); } }));
+  reminders.filter((x) => !x.done && (!x.date || x.date <= limit)).forEach((x) => items.push({ date: x.date || "", area: "Lembrete", key: "reminder", text: x.text, item: x }));
   const month = t.slice(0, 7);
   bills.filter((b) => b.day && !tx.some((x) => x.bill === b.id && x.date.startsWith(month))).forEach((b) => {
     const date = `${month}-${pad(b.day)}`;
-    if (date <= limit) items.push({ date, area: "Conta", key: "bill", text: `${b.name}${b.amount ? " · " + money(b.amount, b.cur || "USD") : ""}`, href: "#financas" });
+    if (date <= limit) items.push({ id: `bill-${b.id}-${month}`, date, area: "Conta", key: "bill", text: `${b.name}${b.amount ? " · " + money(b.amount, b.cur || "USD") : ""}`, href: "#financas" });
   });
   accounts.filter((a) => a.liquidity === "vencimento" && a.maturity && a.maturity >= t && a.maturity <= limit)
-    .forEach((a) => items.push({ date: a.maturity, area: "Vencimento", key: "deadline", text: `${a.name} vence`, href: "#financas" }));
-  PAYDAYS.forEach((p) => { const d = iso(nextPayday(p)); if (d <= limit) items.push({ date: d, area: "Recebimento", key: "pay", text: p.label, href: "#financas" }); });
-  items.sort((a, b) => a.date.localeCompare(b.date));
+    .forEach((a) => items.push({ id: `mat-${a.id}-${a.maturity}`, date: a.maturity, area: "Vencimento", key: "deadline", text: `${a.name} vence`, href: "#financas" }));
+  PAYDAYS.forEach((p) => { const d = iso(nextPayday(p)); if (d <= limit) items.push({ id: `pay-${p.id}-${d}`, date: d, area: "Recebimento", key: "pay", text: p.label, href: "#financas" }); });
+  // Itens automáticos (contas, recebimentos…) podem ser marcados como vistos.
+  const seen = store.get("agenda-seen", {});
+  const visible = items.filter((it) => !it.id || !seen[it.id]);
+  visible.sort((a, b) => (a.date || "9999").localeCompare(b.date || "9999"));
   $("home-agenda").replaceChildren(
-    ...items.map((it) => {
-      const d = daysUntil(parseIso(it.date));
-      return el("li", { className: d < 0 ? "late" : d === 0 ? "now" : "" },
-        el("span", { className: "ag-date" }, el("strong", { textContent: shortDate(it.date) }), el("small", { textContent: whenText(d) })),
-        el("span", { className: "ag-dot a-" + it.key, ariaHidden: "true" }),
-        el("a", { href: it.href, className: "ag-text", textContent: it.text }),
-        el("span", { className: "ag-area", textContent: it.area }));
+    ...visible.map((it) => {
+      const d = it.date ? daysUntil(parseIso(it.date)) : null;
+      const cb = el("input", { type: "checkbox", ariaLabel: `Marcar "${it.text}" como resolvido`, title: "Resolvido" });
+      cb.addEventListener("change", () => {
+        if (it.item) { it.item.done = true; saveReminders(); }
+        else if (it.done) it.done();
+        if (it.id) { seen[it.id] = true; store.set("agenda-seen", seen); }
+        renderHome();
+      });
+      let text;
+      if (it.item) {
+        text = el("input", { className: "plain ag-text", value: it.text, ariaLabel: "Texto do lembrete" });
+        text.addEventListener("change", () => { it.item.text = text.value.trim() || it.item.text; saveReminders(); });
+      } else text = el("span", { className: "ag-text", textContent: it.text });
+      let when;
+      if (it.item) {
+        const date = el("input", { type: "date", className: "mini-date", value: it.item.date || "", ariaLabel: "Data do lembrete" });
+        date.addEventListener("change", () => { it.item.date = date.value; saveReminders(); renderHome(); });
+        when = el("span", { className: "ag-area" }, date, xBtn("Apagar lembrete", () => { reminders.splice(reminders.indexOf(it.item), 1); saveReminders(); renderHome(); }));
+      } else when = el("a", { href: it.href, className: "ag-area ag-go", textContent: it.area + " →" });
+      return el("li", { className: d == null ? "" : d < 0 ? "late" : d === 0 ? "now" : "" },
+        el("span", { className: "ag-date" }, el("strong", { textContent: it.date ? shortDate(it.date) : "sem data" }), el("small", { textContent: d == null ? "" : whenText(d) })),
+        cb, text, when);
     })
   );
-  if (!items.length) $("home-agenda").append(el("li", { className: "empty", textContent: "Nada previsto para os próximos 14 dias." }));
+  if (!visible.length) $("home-agenda").append(el("li", { className: "empty", textContent: "Nada pendente. Escreva um lembrete acima." }));
 
   $("home-habits").replaceChildren(
     ...habitList.map((h) => {
@@ -1445,9 +1465,8 @@ function renderHome() {
   );
 
   const doneToday = habitList.filter((h) => isDone(t, h.name)).length;
-  const dueSoon = items.filter((it) => daysUntil(parseIso(it.date)) <= 0).length;
+  const dueSoon = visible.filter((it) => it.date && daysUntil(parseIso(it.date)) <= 0).length;
   $("note-visao").textContent = `→ hoje: ${dueSoon} ${dueSoon === 1 ? "item vencendo" : "itens vencendo"} · ${doneToday}/${habitList.length} hábitos`;
-  renderDatedList($("reminders"), reminders, saveReminders, renderHome);
 }
 
 /* ======================================================================
