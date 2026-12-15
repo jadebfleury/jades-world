@@ -1,4 +1,6 @@
-// Interactive pages. Everything saves in this browser's localStorage.
+// Jade's World: trabalho (EnPower), finanças e bem-estar.
+// Tudo fica salvo no localStorage deste navegador, com as mesmas chaves da versão scrapbook,
+// então nada do que já estava registrado se perde.
 
 const store = {
   get(key, fallback) {
@@ -16,12 +18,15 @@ const store = {
   },
 };
 
+/* ---------- helpers ---------- */
+
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const el = (tag, props = {}, ...kids) => {
   const node = Object.assign(document.createElement(tag), props);
-  node.append(...kids);
+  node.append(...kids.filter((k) => k != null && k !== false));
   return node;
 };
+const $ = (id) => document.getElementById(id);
 const DAY = 86400000;
 const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const pad = (n) => String(n).padStart(2, "0");
@@ -30,164 +35,302 @@ const parseIso = (s) => {
   const [y, m, d] = s.split("-").map(Number);
   return new Date(y, m - 1, d || 1);
 };
+const today = () => iso(new Date());
 const daysUntil = (d) => Math.round((startOfDay(d) - startOfDay(new Date())) / DAY);
-const fmtDate = (d) =>
-  d.toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "short" });
-const money = (n, cur) =>
-  n.toLocaleString(cur === "BRL" ? "pt-BR" : "en-US", { style: "currency", currency: cur });
+const fmtDate = (d) => d.toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "short" }).replace(/\./g, "");
+const shortDate = (s) => `${s.slice(8)}/${s.slice(5, 7)}`;
+const money = (n, cur) => n.toLocaleString(cur === "BRL" ? "pt-BR" : "en-US", { style: "currency", currency: cur });
+const pct = (x) => (isFinite(x) ? Math.round(x * 100) + "%" : "—");
 const whenText = (days) =>
-  days === 0 ? "hoje!" : days === 1 ? "amanhã" : days > 0 ? `em ${days} dias` : days === -1 ? "ontem" : `há ${-days} dias`;
-// Small stable tilt so stickers and post-its look hand-placed but don't jump on re-render.
-const tilt = (seed, range = 6) => {
-  let h = 0;
-  for (const c of String(seed)) h = (h * 31 + c.charCodeAt(0)) | 0;
-  return ((Math.abs(h) % 1000) / 1000 - 0.5) * 2 * range;
+  days === 0 ? "hoje" : days === 1 ? "amanhã" : days > 0 ? `em ${days} dias` : days === -1 ? "ontem" : `há ${-days} dias`;
+const shiftDay = (key, n) => {
+  const d = parseIso(key);
+  return iso(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n));
 };
-const POSTIT_COLORS = ["yellow", "pink", "mint", "peach", "blue"];
+function weekStart(offset = 0, from = new Date()) {
+  const t = startOfDay(from);
+  return new Date(t.getFullYear(), t.getMonth(), t.getDate() - ((t.getDay() + 6) % 7) + offset * 7);
+}
+const weekDays = (start) => [...Array(7)].map((_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
+const weekLabel = (offset, start) =>
+  offset === 0 ? "esta semana" : offset === -1 ? "semana passada" : `semana de ${start.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" }).replace(".", "")}`;
+const xBtn = (label, onClick) => {
+  const b = el("button", { type: "button", className: "icon-btn", textContent: "×", ariaLabel: label, title: label });
+  b.addEventListener("click", onClick);
+  return b;
+};
+// A KPI tile: label, big value, small line under it, and an optional tone (good / warn / bad).
+const kpi = (label, value, sub = "", tone = "") =>
+  el("div", { className: "kpi " + tone }, el("span", { className: "kpi-label", textContent: label }), el("strong", { textContent: value }), el("small", { textContent: sub }));
 
-/* ---------- frase do dia ---------- */
+/* ---------- cabeçalho ---------- */
 
+// Frases curtas, anotadas à mão no canto do caderno.
 const QUOTES = [
-  "devagar também é chegar.",
-  "o que você planta hoje floresce no seu tempo.",
-  "feito é melhor que perfeito.",
-  "um passo pequeno ainda é um passo.",
-  "você não precisa dar conta de tudo hoje. só do próximo.",
-  "descanso também é produtivo.",
-  "a versão de você daqui a um ano agradece o que você faz hoje.",
-  "constância vence intensidade.",
-  "você já passou por dias difíceis antes. e passou.",
-  "cuida de você como cuida das suas plantas: com água, luz e paciência.",
-  "não compara o seu capítulo 3 com o capítulo 20 de ninguém.",
-  "coragem é fazer mesmo com medo.",
-  "o caminho aparece quando você começa a andar.",
-  "seja gentil com você. você tá aprendendo.",
-  "hoje conta, mesmo que seja pouco.",
-  "grandes coisas levam tempo, e tudo bem.",
-  "a disciplina é uma forma de amor próprio.",
-  "você é a pessoa certa pra fazer isso.",
-  "progresso, não perfeição.",
-  "respira. organiza. vai.",
-  "o \"não\" você já tem. vai buscar o sim.",
-  "faz por você, não pela plateia.",
-  "um dia de cada vez, uma tarefa de cada vez.",
-  "o seu ritmo é válido.",
-  "o universo gosta de quem aparece.",
-  "você pode recomeçar quantas vezes precisar.",
-  "pequenas alegrias contam muito.",
-  "confia no processo e no seu esforço.",
-  "o difícil de hoje vira o fácil de amanhã.",
-  "lembra por que você começou.",
-  "você é muito mais capaz do que pensa.",
+  "Feito é melhor que perfeito.",
+  "Constância vence intensidade.",
+  "Uma coisa de cada vez, bem feita.",
+  "Prioridade não se acha, se escolhe.",
+  "Clareza antes de velocidade.",
+  "Planeje a semana, proteja o dia.",
+  "O que é medido melhora.",
+  "Descanso também faz parte do plano.",
+  "Pequenos depósitos, grandes saldos.",
+  "Progresso, não perfeição.",
+  "Termine o que começou.",
+  "Menos, porém melhor.",
 ];
 
-function renderQuote() {
-  const node = document.getElementById("daily-quote");
-  if (!node) return;
+function renderHeader() {
   const now = new Date();
-  const dayOfYear = Math.round((startOfDay(now) - new Date(now.getFullYear(), 0, 1)) / DAY);
-  node.textContent = "“" + QUOTES[(dayOfYear + now.getFullYear()) % QUOTES.length] + "”";
+  const doy = Math.round((startOfDay(now) - new Date(now.getFullYear(), 0, 1)) / DAY);
+  $("daily-quote").textContent = QUOTES[(doy + now.getFullYear()) % QUOTES.length];
+  $("today-label").textContent = now.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
+  const h = now.getHours();
+  $("greeting").textContent = (h < 12 ? "Bom dia" : h < 18 ? "Boa tarde" : "Boa noite") + ", Jade";
 }
 
-/* ---------- paydays ---------- */
+/* ======================================================================
+   TRABALHO · EnPower
+   ====================================================================== */
 
-// Each payday knows its next date on/after a day and its last date before a day.
-const PAYDAYS = [
-  {
-    id: "job1",
-    label: "job 1 · todo dia 10",
-    next: (from) => {
-      const d = new Date(from.getFullYear(), from.getMonth(), 10);
-      return d < from ? new Date(from.getFullYear(), from.getMonth() + 1, 10) : d;
-    },
-    prev: (before) => {
-      const d = new Date(before.getFullYear(), before.getMonth(), 10);
-      return d < before ? d : new Date(before.getFullYear(), before.getMonth() - 1, 10);
-    },
-  },
-  {
-    id: "job2",
-    label: "job 2 · a cada 2 semanas",
-    // Anchor: paid Thursday, 29 Oct 2026.
-    next: (from) => {
-      const cycles = Math.max(0, Math.ceil(Math.round((from - new Date(2026, 9, 29)) / DAY) / 14));
-      return new Date(2026, 9, 29 + cycles * 14);
-    },
-    prev: (before) => {
-      const cycles = Math.ceil(Math.round((before - new Date(2026, 9, 29)) / DAY) / 14) - 1;
-      return new Date(2026, 9, 29 + cycles * 14);
-    },
-  },
+const STATUSES = [
+  { id: "todo", label: "A fazer" },
+  { id: "doing", label: "Fazendo" },
+  { id: "done", label: "Feito" },
 ];
-const paydayAmounts = store.get("payday-amounts", {});
+const PRIOS = { alta: "Alta", media: "Média", baixa: "Baixa" };
 
-function receivePayday(p, date, amount) {
-  paydayAmounts[p.id] = amount;
-  store.set("payday-amounts", paydayAmounts);
-  const today = iso(new Date());
-  const payDate = iso(date);
-  tx.push({ id: uid(), date: payDate <= today ? payDate : today, desc: "payday · " + p.label.split(" · ")[0], kind: "in", cat: "", amount, cur: "USD", payday: p.id, payDate });
-  saveFinance();
-  renderFinance();
+// The old EnPower page had a simple to-do list ({text, done}); bring it over once.
+let tasks = store.get("work:tasks", null);
+if (!tasks) {
+  tasks = store.get("todo:enpower", []).map((t) => ({
+    id: t.id || uid(), text: t.text, status: t.done ? "done" : "todo", prio: "media", due: t.date || "", doneAt: t.done ? today() : "",
+  }));
+  store.set("work:tasks", tasks);
+}
+const saveTasks = () => store.set("work:tasks", tasks);
+let deadlines = store.get("notes:upcoming-enpower", []);
+const saveDeadlines = () => store.set("notes:upcoming-enpower", deadlines);
+let workHours = store.get("work:hours", {});
+let weeklyNotes = store.get("work:weekly", {});
+const work = { view: store.get("work:view", "board"), hoursOffset: 0, weeklyOffset: 0 };
+
+const isLate = (t) => t.status !== "done" && t.due && daysUntil(parseIso(t.due)) < 0;
+const dueChip = (t) => {
+  if (!t.due) return null;
+  const d = daysUntil(parseIso(t.due));
+  const tone = t.status === "done" ? "" : d < 0 ? "bad" : d <= 2 ? "warn" : "";
+  return el("span", { className: "chip " + tone, textContent: `${shortDate(t.due)} · ${whenText(d)}`, title: "Prazo" });
+};
+const prioChip = (t) => el("span", { className: "chip prio-" + t.prio, textContent: PRIOS[t.prio] || "Média" });
+
+function setTaskStatus(t, status) {
+  t.status = status;
+  t.doneAt = status === "done" ? today() : "";
+  saveTasks();
+  renderWork();
 }
 
-function renderPaydays() {
-  const list = document.getElementById("paydays");
-  if (!list) return;
-  const today = startOfDay(new Date());
-  const received = (p, d) => tx.find((t) => t.payday === p.id && t.payDate === iso(d));
-  const receiveForm = (p, date, label) => {
-    const amount = el("input", { type: "number", step: "0.01", min: "0", placeholder: "US$", value: paydayAmounts[p.id] ?? "", ariaLabel: "Valor recebido" });
-    const btn = el("button", { type: "button", className: "receive", textContent: label });
-    btn.addEventListener("click", () => {
-      const n = parseFloat(amount.value);
-      if (!(n > 0)) { amount.focus(); amount.classList.add("need"); return; }
-      receivePayday(p, date, n);
-    });
-    return el("div", { className: "payday-receive" }, amount, btn);
-  };
-  list.replaceChildren(
-    ...PAYDAYS.map((p) => {
-      let date = p.next(today);
-      const got = received(p, date);
-      // Once this one is logged, the card moves on to the following payday.
-      if (got) date = p.next(new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1));
-      const days = daysUntil(date);
-      const status = days === 0 ? "today" : days <= 10 ? "approaching" : "upcoming";
-      const li = el(
-        "li",
-        { className: "payday " + status },
-        el("span", { className: "payday-label", textContent: p.label }),
-        el("strong", { textContent: fmtDate(date) }),
-        el("span", { className: "payday-when", textContent: whenText(days) }),
-        el("span", { className: "payday-badge", textContent: status })
-      );
-      if (got) {
-        const undo = el("button", { type: "button", className: "x", textContent: "×", ariaLabel: "Desfazer recebido" });
-        undo.addEventListener("click", () => { tx = tx.filter((t) => t !== got); saveFinance(); renderFinance(); });
-        li.append(el("div", { className: "payday-got" }, el("span", { textContent: `recebido ✓ ${money(got.amount, "USD")} (${got.payDate.slice(8)}/${got.payDate.slice(5, 7)})` }), undo));
-      } else {
-        li.append(receiveForm(p, date, "recebido"));
+function taskCard(t) {
+  const text = el("input", { className: "task-text", value: t.text, ariaLabel: "Tarefa" });
+  text.addEventListener("change", () => { t.text = text.value.trim() || t.text; saveTasks(); });
+  const status = el("select", { className: "mini-select", ariaLabel: "Status" }, ...STATUSES.map((s) => el("option", { value: s.id, textContent: s.label })));
+  status.value = t.status;
+  status.addEventListener("change", () => setTaskStatus(t, status.value));
+  const prio = el("select", { className: "mini-select", ariaLabel: "Prioridade" }, ...Object.entries(PRIOS).map(([v, l]) => el("option", { value: v, textContent: l })));
+  prio.value = t.prio;
+  prio.addEventListener("change", () => { t.prio = prio.value; saveTasks(); renderWork(); });
+  const due = el("input", { type: "date", className: "mini-date", value: t.due || "", ariaLabel: "Prazo" });
+  due.addEventListener("change", () => { t.due = due.value; saveTasks(); renderWork(); });
+  const del = xBtn("Apagar tarefa", () => { tasks = tasks.filter((x) => x !== t); saveTasks(); renderWork(); });
+  return { text, status, prio, due, del };
+}
+
+const prioRank = { alta: 0, media: 1, baixa: 2 };
+const sortTasks = (list) =>
+  [...list].sort((a, b) => (prioRank[a.prio] - prioRank[b.prio]) || (a.due || "9999").localeCompare(b.due || "9999"));
+
+function renderTasks() {
+  const box = $("tasks");
+  document.querySelectorAll("[data-work-view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.workView === work.view)));
+  if (work.view === "board") {
+    box.className = "board";
+    box.replaceChildren(
+      ...STATUSES.map((s, si) => {
+        const mine = sortTasks(tasks.filter((t) => t.status === s.id));
+        // Finished tasks pile up; keep the column to the last 2 weeks.
+        const shown = s.id === "done" ? mine.filter((t) => !t.doneAt || daysUntil(parseIso(t.doneAt)) >= -14) : mine;
+        return el("section", { className: "col col-" + s.id },
+          el("h3", {}, el("span", { className: "dot" }), s.label, el("span", { className: "count", textContent: mine.length })),
+          ...shown.map((t) => {
+            const c = taskCard(t);
+            const move = (dir) => {
+              const b = el("button", { type: "button", className: "icon-btn", textContent: dir < 0 ? "←" : "→", ariaLabel: dir < 0 ? "Voltar status" : "Avançar status" });
+              b.disabled = si + dir < 0 || si + dir >= STATUSES.length;
+              b.addEventListener("click", () => setTaskStatus(t, STATUSES[si + dir].id));
+              return b;
+            };
+            return el("article", { className: "task-card" + (isLate(t) ? " late" : "") },
+              c.text,
+              el("div", { className: "chips" }, prioChip(t), dueChip(t)),
+              el("div", { className: "task-actions" }, c.due, move(-1), move(1), c.del));
+          }),
+          shown.length < mine.length ? el("p", { className: "foot", textContent: `+ ${mine.length - shown.length} concluídas há mais de 2 semanas` }) : null,
+          !mine.length ? el("p", { className: "empty", textContent: "Sem tarefas" }) : null);
+      })
+    );
+  } else {
+    box.className = "table-scroll";
+    const rows = [...sortTasks(tasks.filter((t) => t.status !== "done")), ...tasks.filter((t) => t.status === "done").sort((a, b) => (b.doneAt || "").localeCompare(a.doneAt || ""))];
+    box.replaceChildren(
+      el("table", { className: "table tasks-table" },
+        el("thead", {}, el("tr", {}, ...["Tarefa", "Status", "Prioridade", "Prazo", ""].map((h) => el("th", { textContent: h })))),
+        el("tbody", {}, ...(rows.length
+          ? rows.map((t) => {
+              const c = taskCard(t);
+              return el("tr", { className: (t.status === "done" ? "done" : "") + (isLate(t) ? " late" : "") },
+                el("td", {}, c.text), el("td", {}, c.status), el("td", {}, c.prio), el("td", {}, c.due, " ", dueChip(t) || ""), el("td", {}, c.del));
+            })
+          : [el("tr", {}, el("td", { colSpan: 5, className: "empty", textContent: "Nenhuma tarefa cadastrada." }))])))
+    );
+  }
+}
+
+$("task-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = e.target;
+  tasks.push({ id: uid(), text: f.text.value.trim(), status: "todo", prio: f.prio.value, due: f.due.value, doneAt: "" });
+  saveTasks();
+  f.text.value = "";
+  f.due.value = "";
+  f.text.focus();
+  renderWork();
+});
+document.querySelectorAll("[data-work-view]").forEach((b) =>
+  b.addEventListener("click", () => { work.view = b.dataset.workView; store.set("work:view", work.view); renderTasks(); })
+);
+
+// Dated notes list, shared by Prazos (work) and Lembretes (home).
+function renderDatedList(listEl, items, save, rerender) {
+  const sorted = [...items].sort((a, b) => (a.date || "9999").localeCompare(b.date || "9999"));
+  listEl.replaceChildren(
+    ...sorted.map((n) => {
+      const text = el("input", { className: "plain", value: n.text, ariaLabel: "Texto" });
+      text.addEventListener("change", () => { n.text = text.value.trim() || n.text; save(); });
+      const date = el("input", { type: "date", className: "mini-date", value: n.date || "", ariaLabel: "Data" });
+      date.addEventListener("change", () => { n.date = date.value; save(); rerender(); });
+      let chip = null;
+      if (n.date) {
+        const d = daysUntil(parseIso(n.date));
+        chip = el("span", { className: "chip " + (d < 0 ? "bad" : d <= 3 ? "warn" : ""), textContent: whenText(d) });
       }
-      // A recent payday that never got logged.
-      const last = p.prev(today);
-      if (!received(p, last) && daysUntil(last) >= -16) {
-        li.append(el("div", { className: "payday-missed" },
-          el("span", { textContent: `recebeu ${last.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" }).replace(".", "")}?` }),
-          receiveForm(p, last, "registrar")));
-      }
-      return li;
+      const del = xBtn("Apagar", () => { items.splice(items.indexOf(n), 1); save(); rerender(); });
+      return el("li", {}, text, chip, date, del);
     })
   );
+  if (!items.length) listEl.append(el("li", { className: "empty", textContent: "Nenhum item." }));
 }
 
-/* ---------- dólar ↔ real ---------- */
+function renderDeadlines() {
+  renderDatedList($("deadlines"), deadlines, saveDeadlines, renderWork);
+}
+$("deadline-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = e.target;
+  deadlines.push({ id: uid(), text: f.text.value.trim(), date: f.date.value });
+  saveDeadlines();
+  f.reset();
+  renderWork();
+});
+
+function renderHours() {
+  const start = weekStart(work.hoursOffset);
+  const days = weekDays(start);
+  const hrs = days.map((d) => workHours[iso(d)] || 0);
+  $("hours-week").textContent = weekLabel(work.hoursOffset, start);
+  drawBars($("hours-bars"), days.map((d, i) => ({
+    key: iso(d), value: hrs[i], label: d.toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "").slice(0, 3), text: hrs[i] ? hrs[i] + "h" : "",
+    onClick: () => { const f = $("hours-form"); f.date.value = iso(d); f.hours.value = hrs[i] || ""; f.hours.focus(); },
+  })), { min: 8 });
+  const week = hrs.reduce((a, b) => a + b, 0);
+  const month = Object.entries(workHours).filter(([k]) => k.startsWith(today().slice(0, 7))).reduce((a, [, v]) => a + v, 0);
+  $("hours-stats").textContent = `semana: ${week}h · ${days.filter((_, i) => hrs[i] > 0).length} dias · mês atual: ${month}h`;
+  if (!$("hours-form").date.value) $("hours-form").date.value = today();
+}
+$("hours-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const h = parseFloat(f.hours.value) || 0;
+  if (h > 0) workHours[f.date.value] = h;
+  else delete workHours[f.date.value];
+  store.set("work:hours", workHours);
+  f.hours.value = "";
+  renderWork();
+});
+$("hours-prev").addEventListener("click", () => { work.hoursOffset--; renderHours(); });
+$("hours-next").addEventListener("click", () => { work.hoursOffset++; renderHours(); });
+
+function renderWeekly() {
+  const start = weekStart(work.weeklyOffset);
+  const key = iso(start);
+  $("weekly-week").textContent = weekLabel(work.weeklyOffset, start);
+  const note = weeklyNotes[key] || {};
+  $("weekly").querySelectorAll("textarea").forEach((ta) => {
+    ta.value = note[ta.name] || "";
+    ta.oninput = () => {
+      weeklyNotes[key] = { ...weeklyNotes[key], [ta.name]: ta.value };
+      store.set("work:weekly", weeklyNotes);
+    };
+  });
+  const end = iso(new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6));
+  const done = tasks.filter((t) => t.status === "done" && t.doneAt >= key && t.doneAt <= end);
+  $("weekly-auto").textContent = done.length
+    ? `Concluídas nesta semana: ${done.map((t) => t.text).join(" · ")}`
+    : "Nenhuma tarefa marcada como feita nesta semana ainda.";
+}
+$("weekly-prev").addEventListener("click", () => { work.weeklyOffset--; renderWeekly(); });
+$("weekly-next").addEventListener("click", () => { work.weeklyOffset++; renderWeekly(); });
+
+function workStats() {
+  const open = tasks.filter((t) => t.status !== "done");
+  const late = open.filter(isLate);
+  const doing = tasks.filter((t) => t.status === "doing");
+  const weekAgo = shiftDay(today(), -6);
+  const doneWeek = tasks.filter((t) => t.status === "done" && t.doneAt >= weekAgo);
+  const hoursWeek = weekDays(weekStart(0)).reduce((a, d) => a + (workHours[iso(d)] || 0), 0);
+  return { open, late, doing, doneWeek, hoursWeek };
+}
+
+function renderWork() {
+  const s = workStats();
+  const nextDl = deadlines.filter((d) => d.date && d.date >= today()).sort((a, b) => a.date.localeCompare(b.date))[0];
+  $("work-kpis").replaceChildren(
+    kpi("Tarefas abertas", s.open.length, `${s.doing.length} em andamento`),
+    kpi("Atrasadas", s.late.length, s.late.length ? "revisar prazos" : "nenhuma pendência", s.late.length ? "bad" : "good"),
+    kpi("Concluídas (7 dias)", s.doneWeek.length, "ritmo de entrega"),
+    kpi("Horas esta semana", s.hoursWeek + "h", "registradas"),
+    kpi("Próximo prazo", nextDl ? shortDate(nextDl.date) : "—", nextDl ? `${nextDl.text} · ${whenText(daysUntil(parseIso(nextDl.date)))}` : "nada marcado"),
+  );
+  $("note-trabalho").textContent = nextDl ? `→ próximo prazo: ${nextDl.text}, ${whenText(daysUntil(parseIso(nextDl.date)))}` : s.late.length ? `→ ${s.late.length} tarefa(s) atrasada(s) para revisar` : "→ sem prazos marcados";
+  renderTasks();
+  renderDeadlines();
+  renderHours();
+  renderWeekly();
+  renderHome();
+}
+
+/* ======================================================================
+   FINANÇAS
+   ====================================================================== */
+
+/* ---------- câmbio ---------- */
 
 const fx = { rate: null, history: [], dir: store.get("fx-dir", "usd-brl") };
-// Used only until the live rate loads (or if it can't).
-const FALLBACK_RATE = 5.4;
+const FALLBACK_RATE = 5.4; // só até a cotação ao vivo carregar
 const rate = () => fx.rate || FALLBACK_RATE;
 const toUSD = (amount, cur) => (cur === "BRL" ? amount / rate() : amount);
+const toCur = (amount, from, to) => (from === to ? amount : from === "USD" ? amount * rate() : amount / rate());
 
 async function loadFx() {
   try {
@@ -195,7 +338,6 @@ async function loadFx() {
     fx.rate = parseFloat(live.USDBRL.bid);
     fx.updated = new Date(parseInt(live.USDBRL.timestamp, 10) * 1000);
   } catch {
-    // Backup source (daily reference rate) when the live one is down or blocked.
     try {
       const latest = await fetch("https://api.frankfurter.dev/v1/latest?base=USD&symbols=BRL").then((r) => r.json());
       fx.rate = latest.rates.BRL;
@@ -214,113 +356,78 @@ async function loadFx() {
     } catch {}
   }
   if (fx.rate == null && fx.history.length) fx.rate = fx.history[fx.history.length - 1];
-  renderFx();
+  fx.loading = false;
   renderFinance();
 }
 
 function renderFx() {
-  const rateEl = document.getElementById("fx-rate");
-  if (!rateEl) return;
-  document.querySelectorAll(".fx-toggle button").forEach((b) =>
-    b.setAttribute("aria-pressed", String(b.dataset.dir === fx.dir))
-  );
-  const sellingUsd = fx.dir === "usd-brl";
-  const updated = document.getElementById("fx-updated");
+  document.querySelectorAll("[data-dir]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.dir === fx.dir)));
+  const selling = fx.dir === "usd-brl";
   if (fx.rate == null) {
-    rateEl.textContent = "—";
-    updated.textContent = "não consegui buscar a cotação agora. tenta recarregar.";
+    $("fx-rate").textContent = "—";
+    $("fx-updated").textContent = fx.loading === false ? "Cotação indisponível no momento. Recarregue a página." : "buscando cotação…";
     return;
   }
-  rateEl.textContent = (sellingUsd ? fx.rate : 1 / fx.rate).toFixed(4);
-  document.getElementById("fx-unit").textContent = sellingUsd ? "R$ por US$ 1" : "US$ por R$ 1";
-  updated.textContent = !fx.updated
-    ? ""
-    : fx.daily
-      ? "cotação de referência de " + fx.updated.toLocaleDateString("pt-BR")
-      : "atualizado " + fx.updated.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
-
+  $("fx-rate").textContent = (selling ? fx.rate : 1 / fx.rate).toFixed(4);
+  $("fx-unit").textContent = selling ? "R$ por US$ 1" : "US$ por R$ 1";
+  $("fx-updated").textContent = !fx.updated ? "" : fx.daily
+    ? "referência de " + fx.updated.toLocaleDateString("pt-BR")
+    : "atualizado " + fx.updated.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
   const h = fx.history;
-  const verdict = document.getElementById("fx-verdict");
-  const stats = document.getElementById("fx-stats");
+  const verdict = $("fx-verdict");
   if (h.length > 20) {
     const below = h.filter((v) => v < fx.rate).length / h.length;
     const avg = h.reduce((a, b) => a + b, 0) / h.length;
     const last30 = h.slice(-22);
     const avg30 = last30.reduce((a, b) => a + b, 0) / last30.length;
-    // Selling USD wants a high USD/BRL; buying USD wants a low one.
-    const score = sellingUsd ? below : 1 - below;
-    const [cls, text] =
-      score >= 0.66 ? ["good", "bom momento"] : score <= 0.33 ? ["bad", "momento ruim"] : ["meh", "na média"];
-    verdict.className = "fx-verdict " + cls;
-    verdict.textContent = `${text} pra ${sellingUsd ? "converter dólar em real" : "converter real em dólar"}`;
-    stats.replaceChildren(
-      el("dt", { textContent: "vs. último ano" }),
-      el("dd", { textContent: `dólar mais caro que em ${Math.round(below * 100)}% dos dias` }),
-      el("dt", { textContent: "média 1 ano" }),
-      el("dd", { textContent: "R$ " + avg.toFixed(4) }),
-      el("dt", { textContent: "média 30 dias" }),
-      el("dd", { textContent: "R$ " + avg30.toFixed(4) }),
-      el("dt", { textContent: "mín / máx" }),
-      el("dd", { textContent: `R$ ${Math.min(...h).toFixed(2)} / R$ ${Math.max(...h).toFixed(2)}` })
+    const score = selling ? below : 1 - below;
+    const [cls, text] = score >= 0.66 ? ["good", "Bom momento"] : score <= 0.33 ? ["bad", "Momento ruim"] : ["warn", "Na média"];
+    verdict.className = "pill " + cls;
+    verdict.textContent = `${text} pra ${selling ? "converter dólar em real" : "converter real em dólar"}`;
+    $("fx-stats").replaceChildren(
+      el("dt", { textContent: "vs. último ano" }), el("dd", { textContent: `dólar acima de ${Math.round(below * 100)}% dos dias` }),
+      el("dt", { textContent: "média 1 ano" }), el("dd", { textContent: "R$ " + avg.toFixed(4) }),
+      el("dt", { textContent: "média 30 dias" }), el("dd", { textContent: "R$ " + avg30.toFixed(4) }),
+      el("dt", { textContent: "mín / máx" }), el("dd", { textContent: `R$ ${Math.min(...h).toFixed(2)} / ${Math.max(...h).toFixed(2)}` })
     );
-    drawFxChart(h, avg);
+    const min = Math.min(...h), max = Math.max(...h);
+    const y = (v) => 76 - ((v - min) / (max - min || 1)) * 72;
+    const pts = h.map((v, i) => `${((i / (h.length - 1)) * 300).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+    $("fx-chart").innerHTML = `<line x1="0" x2="300" y1="${y(avg)}" y2="${y(avg)}" class="avg" /><polyline points="${pts}" class="line" /><circle cx="300" cy="${y(fx.rate)}" r="3.5" class="now" />`;
   } else {
-    verdict.textContent = "sem histórico agora";
+    verdict.className = "pill";
+    verdict.textContent = "Histórico indisponível";
   }
   renderConvert();
 }
-
-function drawFxChart(h, avg) {
-  const svg = document.getElementById("fx-chart");
-  const min = Math.min(...h), max = Math.max(...h);
-  const y = (v) => 76 - ((v - min) / (max - min || 1)) * 72;
-  const pts = h.map((v, i) => `${((i / (h.length - 1)) * 300).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
-  svg.innerHTML =
-    `<line x1="0" x2="300" y1="${y(avg)}" y2="${y(avg)}" class="avg" />` +
-    `<polyline points="${pts}" class="line" />` +
-    `<circle cx="300" cy="${y(fx.rate)}" r="3.5" class="now" />`;
-}
-
 function renderConvert() {
-  const input = document.getElementById("fx-amount");
-  const out = document.getElementById("fx-result");
-  if (!input || fx.rate == null) return;
-  const n = parseFloat(input.value) || 0;
-  out.textContent =
-    fx.dir === "usd-brl"
-      ? `${money(n, "USD")} = ${money(n * fx.rate, "BRL")}`
-      : `${money(n, "BRL")} = ${money(n / fx.rate, "USD")}`;
+  if (fx.rate == null) return;
+  const n = parseFloat($("fx-amount").value) || 0;
+  $("fx-result").textContent = fx.dir === "usd-brl" ? `= ${money(n * fx.rate, "BRL")}` : `= ${money(n / fx.rate, "USD")}`;
 }
-
-document.querySelectorAll(".fx-toggle button").forEach((b) =>
-  b.addEventListener("click", () => {
-    fx.dir = b.dataset.dir;
-    store.set("fx-dir", fx.dir);
-    renderFx();
-  })
+document.querySelectorAll("[data-dir]").forEach((b) =>
+  b.addEventListener("click", () => { fx.dir = b.dataset.dir; store.set("fx-dir", fx.dir); renderFx(); })
 );
-document.getElementById("fx-amount")?.addEventListener("input", renderConvert);
+$("fx-amount").addEventListener("input", renderConvert);
 
-/* ---------- finance: data ---------- */
+/* ---------- dados ---------- */
 
 const BUCKETS = [
-  { id: "lazer", label: "lazer", sticker: "🎡" },
-  { id: "groceries", label: "groceries", sticker: "🥕" },
-  { id: "treats", label: "eating out / treats", sticker: "🍰" },
-  { id: "compras", label: "compras", sticker: "🛍️" },
-  { id: "others", label: "others", sticker: "📎" },
+  { id: "lazer", label: "Lazer" },
+  { id: "groceries", label: "Mercado" },
+  { id: "treats", label: "Comer fora" },
+  { id: "compras", label: "Compras" },
+  { id: "others", label: "Outros" },
 ];
-const FIXED = { id: "fixed", label: "fixed expense" };
+const FIXED = { id: "fixed", label: "Contas fixas" };
+const CATEGORIES = [...BUCKETS, FIXED];
+const CAT_COLORS = { fixed: "#2f4a63", groceries: "#5c7a98", lazer: "#94aac0", treats: "#8a6f5a", compras: "#b9a58f", others: "#c9cbce" };
 
-// Older versions kept an undated "ledger"; carry it over once.
 let tx = store.get("tx", null);
 if (!tx) {
-  const today = iso(new Date());
-  tx = store.get("ledger", []).map((r) => ({ ...r, date: today, cat: r.kind === "out" ? "others" : "" }));
+  tx = store.get("ledger", []).map((r) => ({ ...r, date: today(), cat: r.kind === "out" ? "others" : "" }));
   store.set("tx", tx);
 }
-// Two savings accounts (one in R$, one in US$) and three investment accounts in R$.
-// Each account keeps its base balance in its own currency.
 const DEFAULT_ACCOUNTS = [
   { id: "acc1", name: "savings R$", type: "savings", cur: "BRL", base: 240.79 },
   { id: "acc2", name: "savings US$", type: "savings", cur: "USD", base: 110.96 },
@@ -329,7 +436,6 @@ const DEFAULT_ACCOUNTS = [
   { id: "acc5", name: "investimento 3", type: "invest", cur: "BRL", base: 502.13 },
 ];
 let accounts = store.get("accounts", DEFAULT_ACCOUNTS);
-// Older saves had three untyped "savings N" jars; give them the new shape, keeping any custom names.
 if (accounts.some((a) => !a.type)) {
   accounts = DEFAULT_ACCOUNTS.map((d) => {
     const old = accounts.find((a) => a.id === d.id);
@@ -342,33 +448,38 @@ let bills = store.get("bills", [
   { id: "utilities", name: "utilities", amount: null, day: 15 },
   { id: "studyedge", name: "StudyEdge", amount: 50, day: null, auto: true, since: "2026-11" },
 ]);
-// StudyEdge is on autopay; saved lists from before this flag existed get it once.
-if (!store.get("bills-autopay", false)) {
-  const se = bills.find((b) => b.id === "studyedge");
-  if (se && se.auto === undefined) Object.assign(se, { auto: true, since: "2026-11" });
-  store.set("bills-autopay", true);
-  store.set("bills", bills);
-}
+let yields = store.get("yields", []);
+let rollover = store.get("rollover", {});
+let budgets = store.get("budgets", {}); // { bucketId: limite mensal em US$ }
+const paydayAmounts = store.get("payday-amounts", {});
 const saveFinance = () => {
   store.set("tx", tx);
   store.set("accounts", accounts);
   store.set("bills", bills);
+  store.set("yields", yields);
+  store.set("rollover", rollover);
+  store.set("budgets", budgets);
 };
 
-const fin = { offset: 0, view: store.get("fin-view", "month"), base: store.get("fin-base", "USD") };
-// Totals are kept in US$ internally; these show them in the chosen main currency (and the other one small).
+const fin = {
+  offset: 0,
+  view: store.get("fin-view", "month"),
+  base: store.get("fin-base", "USD"),
+  filter: "all",
+  open: {},
+};
+// Totais ficam em US$ internamente; estes mostram na moeda escolhida.
 const conv = (usd) => (fin.base === "BRL" ? usd * rate() : usd);
-const show = (usd) => money(conv(usd), fin.base);
-const showOther = (usd) => (fin.base === "BRL" ? money(usd, "USD") : money(usd * rate(), "BRL"));
-// Manual starting points for the rolled-over balance: { "YYYY-MM": amount carried into that month }.
-let rollover = store.get("rollover", {});
-const selectedMonth = () => {
+const show = (usd) => (usd < 0 ? "−" : "") + money(Math.abs(conv(usd)), fin.base);
+const showOther = (usd) => (usd < 0 ? "−" : "") + (fin.base === "BRL" ? money(Math.abs(usd), "USD") : money(Math.abs(usd) * rate(), "BRL"));
+const sym = () => (fin.base === "BRL" ? "R$" : "US$");
+
+const monthKey = (offset = fin.offset) => {
   const now = new Date();
-  const d = new Date(now.getFullYear(), now.getMonth() + fin.offset, 1);
+  const d = new Date(now.getFullYear(), now.getMonth() + offset, 1);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 };
-const monthLabel = (key, opts = { month: "long", year: "numeric" }) =>
-  parseIso(key + "-01").toLocaleDateString("pt-BR", opts).replace(".", "");
+const monthLabel = (key, opts = { month: "long", year: "numeric" }) => parseIso(key + "-01").toLocaleDateString("pt-BR", opts).replace(".", "");
 const shiftMonth = (key, n) => {
   const d = parseIso(key + "-01");
   const s = new Date(d.getFullYear(), d.getMonth() + n, 1);
@@ -380,38 +491,21 @@ const monthTotals = (key) => {
   const list = inMonth(key);
   const by = (k) => sumUSD(list.filter((t) => t.kind === k));
   const income = by("in"), out = by("out"), saved = by("savings");
-  // net: didn't spend. left: what stays in the account after moving money to savings (this is what rolls over).
   return { income, out, saved, net: income - out, left: income - out - saved };
 };
-// What carried into a month: the latest manual start at/before it, plus every month's net since.
 function carryIn(key) {
   const starts = Object.keys(rollover).filter((m) => m <= key).sort();
-  let from, base;
-  if (starts.length) {
-    from = starts[starts.length - 1];
-    base = rollover[from];
-  } else {
-    from = tx.map((t) => t.date.slice(0, 7)).sort()[0] || key;
-    base = 0;
-  }
-  let total = base;
+  let from, total;
+  if (starts.length) { from = starts[starts.length - 1]; total = rollover[from]; }
+  else { from = tx.map((t) => t.date.slice(0, 7)).sort()[0] || key; total = 0; }
   for (let m = from; m < key; m = shiftMonth(m, 1)) total += monthTotals(m).left;
   return total;
 }
-
-// Date to file a new entry under: today if browsing this month, else the 1st of that month.
-const entryDate = () => (fin.offset === 0 ? iso(new Date()) : selectedMonth() + "-01");
-const catLabel = (t) => {
-  if (t.kind === "savings") return accounts.find((a) => a.id === t.cat)?.name || "—";
-  if (t.kind === "out") return t.cat === "fixed" ? FIXED.label : BUCKETS.find((b) => b.id === t.cat)?.label || "—";
-  return "—";
-};
-
+const entryDate = () => (fin.offset === 0 ? today() : monthKey() + "-01");
 const billDate = (bill, month) => `${month}-${pad(Math.min(bill.day || 1, 28))}`;
 
-// Autopay bills log themselves as paid each month, from `since` up to the current month.
 function applyAutopay() {
-  const now = iso(new Date()).slice(0, 7);
+  const now = today().slice(0, 7);
   let changed = false;
   bills.filter((b) => b.auto && b.amount > 0).forEach((bill) => {
     for (let m = bill.since || now; m <= now; m = shiftMonth(m, 1)) {
@@ -424,469 +518,370 @@ function applyAutopay() {
   if (changed) saveFinance();
 }
 
-function renderFinance() {
-  if (!document.getElementById("finance")) return;
-  applyAutopay();
-  document.getElementById("fin-month").textContent = monthLabel(selectedMonth());
-  renderPaydays();
-  renderSummary();
-  renderFinChart();
-  renderSpendChart();
-  renderSavings();
-  renderBills();
-  renderBuckets();
-  renderLedger();
-}
-
-document.getElementById("fin-prev")?.addEventListener("click", () => { fin.offset--; renderFinance(); });
-document.getElementById("fin-next")?.addEventListener("click", () => { fin.offset++; renderFinance(); });
-
-/* ---------- finance: summary + chart ---------- */
-
-function renderSummary() {
-  const month = selectedMonth();
-  const t = monthTotals(month);
-  const rolled = fin.view === "rolled";
-  const carry = carryIn(month);
-  const tile = (label, value, cls, sticker, extra) =>
-    el("div", { className: "stat " + cls },
-      el("span", { className: "stat-sticker", textContent: sticker, ariaHidden: "true" }),
-      el("span", { className: "stat-label", textContent: label }),
-      el("strong", { textContent: (value < 0 ? "−" : "") + show(Math.abs(value)) }),
-      el("small", { textContent: (value < 0 ? "−" : "") + showOther(Math.abs(value)) }),
-      extra || "");
-  const end = rolled ? carry + t.left : t.net;
-  const tiles = [
-    tile("entrou", t.income, "in", "💸"),
-    tile("saiu", t.out, "out", "🧾"),
-    tile("guardado", t.saved, "saved", "🐷"),
-  ];
-  if (rolled) {
-    const edit = el("input", { type: "number", step: "0.01", value: Math.round(conv(carry) * 100) / 100, ariaLabel: "Valor que veio do mês passado" });
-    edit.addEventListener("change", () => {
-      const v = parseFloat(edit.value) || 0;
-      rollover[month] = fin.base === "BRL" ? v / rate() : v;
-      store.set("rollover", rollover);
-      renderFinance();
-    });
-    const restart = el("button", { type: "button", textContent: "restart", title: "Começar este mês do zero" });
-    restart.addEventListener("click", () => { rollover[month] = 0; store.set("rollover", rollover); renderFinance(); });
-    const controls = el("div", { className: "carry-controls" }, el("label", {}, el("span", { textContent: "editar" }), edit), restart);
-    if (month in rollover) {
-      const auto = el("button", { type: "button", textContent: "automático", title: "Voltar a calcular a partir dos meses anteriores" });
-      auto.addEventListener("click", () => { delete rollover[month]; store.set("rollover", rollover); renderFinance(); });
-      controls.append(auto);
-    }
-    tiles.unshift(tile("veio do mês passado", carry, "carry", "↪️", controls));
-  }
-  tiles.push(tile(rolled ? "saldo acumulado" : end >= 0 ? "surplus" : "deficit", end, end >= 0 ? "surplus" : "deficit", end >= 0 ? "🌱" : "🌧️"));
-  const box = document.getElementById("fin-summary");
-  box.classList.toggle("rolled", rolled);
-  box.replaceChildren(...tiles);
-  document.querySelectorAll(".base-toggle button").forEach((b) =>
-  b.addEventListener("click", () => {
-    fin.base = b.dataset.base;
-    store.set("fin-base", fin.base);
-    ["ledger-form"].forEach((id) => { const f = document.getElementById(id); if (f) f.cur.value = fin.base; });
-    renderFinance();
-  })
-);
-
-document.querySelectorAll(".view-toggle button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === fin.view)));
-  document.querySelectorAll(".base-toggle button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.base === fin.base)));
-}
-
-document.querySelectorAll(".view-toggle button").forEach((b) =>
-  b.addEventListener("click", () => {
-    fin.view = b.dataset.view;
-    store.set("fin-view", fin.view);
-    renderFinance();
-  })
-);
-
-function renderFinChart() {
-  const svg = document.getElementById("fin-chart");
-  const months = [...Array(6)].map((_, i) => shiftMonth(selectedMonth(), i - 5));
-  const rolled = fin.view === "rolled";
-  const nets = months.map((m) => (rolled ? carryIn(m) + monthTotals(m).left : monthTotals(m).net));
-  const max = Math.max(50, ...nets.map(Math.abs)) * 1.15;
-  const W = 360, L = 14, R = 346, top = 26, bottom = 146, mid = (top + bottom) / 2;
-  const x = (i) => L + (i / (months.length - 1)) * (R - L);
-  const y = (v) => mid - (v / max) * ((bottom - top) / 2);
-  const pts = nets.map((v, i) => [x(i), y(v)]);
-  // Smooth curve through the points (Catmull-Rom as cubic Béziers).
-  let d = `M${pts[0][0]},${pts[0][1]}`;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const p0 = pts[i - 1] || pts[i], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2] || p2;
-    const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6];
-    const c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
-    d += ` C${c1[0].toFixed(1)},${c1[1].toFixed(1)} ${c2[0].toFixed(1)},${c2[1].toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
-  }
-  const area = `${d} L${R},${mid} L${L},${mid} Z`;
-  const fmt = (v) => `${v < 0 ? "−" : "+"}${fin.base === "BRL" ? "R$" : "$"}${Math.round(Math.abs(conv(v))).toLocaleString(fin.base === "BRL" ? "pt-BR" : "en-US")}`;
-  let out = `
-    <defs>
-      <clipPath id="fc-above"><rect x="0" y="0" width="${W}" height="${mid}" /></clipPath>
-      <clipPath id="fc-below"><rect x="0" y="${mid}" width="${W}" height="${180 - mid}" /></clipPath>
-      <linearGradient id="fc-pos" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7d9456" stop-opacity=".45" /><stop offset="1" stop-color="#7d9456" stop-opacity="0" /></linearGradient>
-      <linearGradient id="fc-neg" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#d77b7b" stop-opacity=".45" /><stop offset="1" stop-color="#d77b7b" stop-opacity="0" /></linearGradient>
-    </defs>
-    <text x="${L}" y="${top - 12}" class="axis">surplus ↑</text>
-    <text x="${L}" y="${bottom + 12}" class="axis">deficit ↓</text>
-    <line x1="${L}" x2="${R}" y1="${mid}" y2="${mid}" class="zero" />
-    <path d="${area}" fill="url(#fc-pos)" clip-path="url(#fc-above)" />
-    <path d="${area}" fill="url(#fc-neg)" clip-path="url(#fc-below)" />
-    <path d="${d}" class="curve" />`;
-  months.forEach((m, i) => {
-    const v = nets[i], [px, py] = pts[i];
-    const cur = m === selectedMonth();
-    if (cur) out += `<line x1="${px}" x2="${px}" y1="${top - 4}" y2="${bottom + 4}" class="guide" />`;
-    out += `<circle cx="${px}" cy="${py}" r="${cur ? 6 : 4.5}" class="dot ${v > 0 ? "pos" : v < 0 ? "neg" : "flat"}${cur ? " cur" : ""}" />`;
-    if (v !== 0) {
-      const ly = v > 0 ? py - 12 : py + 20;
-      const anchor = i === 0 ? "start" : i === months.length - 1 ? "end" : "middle";
-      out += `<text x="${px}" y="${ly}" text-anchor="${anchor}" class="val ${v > 0 ? "pos" : "neg"}">${fmt(v)}</text>`;
-    }
-    out += `<text x="${px}" y="174" text-anchor="${i === 0 ? "start" : i === months.length - 1 ? "end" : "middle"}" class="lab${cur ? " cur" : ""}">${monthLabel(m, { month: "short" })}</text>`;
-  });
-  svg.innerHTML = out;
-
-  const avg = nets.reduce((a, b) => a + b, 0) / nets.length;
-  const cur = nets[nets.length - 1];
-  document.getElementById("fin-chart-note").replaceChildren(
-    el("span", { className: cur >= 0 ? "pos" : "neg", textContent: `${rolled ? "saldo agora" : "este mês"} ${fmt(cur)}` }),
-    el("span", { textContent: `média 6 meses ${fmt(avg)}` })
-  );
-}
-
-// Spending by area for the selected month, as a pie, biggest slice first.
-const AREA_COLORS = { lazer: "#e8c46e", groceries: "#a9c08a", treats: "#e7a9ab", compras: "#8fb0cf", others: "#c9bba3", fixed: "#c4896a" };
-
-function renderSpendChart() {
-  const svg = document.getElementById("spend-pie");
-  const legend = document.getElementById("spend-legend");
-  const outs = inMonth(selectedMonth()).filter((t) => t.kind === "out");
-  const areas = [...BUCKETS, { id: "fixed", label: "fixed expenses", sticker: "🏠" }]
-    .map((b) => ({ ...b, total: sumUSD(outs.filter((t) => t.cat === b.id)) }))
-    .filter((b) => b.total > 0)
-    .sort((a, b) => b.total - a.total);
-  const all = areas.reduce((a, b) => a + b.total, 0);
-  if (!areas.length) {
-    svg.innerHTML = '<circle cx="100" cy="100" r="80" class="pie-empty" /><text x="100" y="106" class="pie-center">sem gastos</text>';
-    legend.replaceChildren(el("li", { className: "empty", textContent: "nenhum gasto logado neste mês." }));
-    return;
-  }
-  const R = 86, cx = 100, cy = 100;
-  let angle = -Math.PI / 2;
-  let paths = "";
-  areas.forEach((b) => {
-    const frac = b.total / all;
-    const color = AREA_COLORS[b.id];
-    if (frac >= 0.9999) {
-      paths += `<circle cx="${cx}" cy="${cy}" r="${R}" fill="${color}" class="slice" />`;
-      return;
-    }
-    const end = angle + frac * Math.PI * 2;
-    const [x1, y1] = [cx + R * Math.cos(angle), cy + R * Math.sin(angle)];
-    const [x2, y2] = [cx + R * Math.cos(end), cy + R * Math.sin(end)];
-    paths += `<path d="M${cx},${cy} L${x1.toFixed(2)},${y1.toFixed(2)} A${R},${R} 0 ${frac > 0.5 ? 1 : 0} 1 ${x2.toFixed(2)},${y2.toFixed(2)} Z" fill="${color}" class="slice"><title>${b.label}: ${Math.round(frac * 100)}%</title></path>`;
-    angle = end;
-  });
-  // A paper "hole" in the middle with the month total.
-  svg.innerHTML = paths +
-    `<circle cx="${cx}" cy="${cy}" r="44" class="pie-hole" />` +
-    `<text x="${cx}" y="${cy - 4}" class="pie-center">${show(all)}</text>` +
-    `<text x="${cx}" y="${cy + 14}" class="pie-sub">no mês</text>`;
-  legend.replaceChildren(
-    ...areas.map((b) => el("li", {},
-      el("span", { className: "dot", style: `background:${AREA_COLORS[b.id]}` }),
-      el("span", { className: "spend-sticker", textContent: b.sticker, ariaHidden: "true" }),
-      el("span", { className: "spend-label", textContent: b.label }),
-      el("span", { className: "spend-amt", textContent: show(b.total) }),
-      el("span", { className: "spend-pct", textContent: Math.round((b.total / all) * 100) + "%" })))
-  );
-}
-
-/* ---------- finance: savings ---------- */
-
-// Each account shows its balance in its own currency; deposits are converted into it.
-const toCur = (amount, from, to) => (from === to ? amount : from === "USD" ? amount * rate() : amount / rate());
-
-// Returns (rendimento) are logged per account in the account's own currency, apart from the ledger,
-// so they grow the balance without counting as income or spending.
-let yields = store.get("yields", []);
-const saveYields = () => store.set("yields", yields);
-
 function accountBalance(acc) {
   const deposits = tx.filter((t) => t.kind === "savings" && t.cat === acc.id).reduce((a, t) => a + toCur(t.amount, t.cur, acc.cur), 0);
   const earned = yields.filter((y) => y.acc === acc.id).reduce((a, y) => a + y.amount, 0);
   return { deposits, earned, balance: (acc.base || 0) + deposits + earned };
 }
+const totalUSD = (type) => accounts.filter((a) => !type || a.type === type).reduce((a, acc) => a + toCur(accountBalance(acc).balance, acc.cur, "USD"), 0);
 
-// Envelope: pick depósito or resgate, then type the amount; logged in the ledger as savings (resgate is negative).
-function moveBox(acc) {
-  const sym = acc.cur === "BRL" ? "R$" : "US$";
-  let mode = "in";
-  const pick = (value, label) => {
-    const btn = el("button", { type: "button", textContent: label, ariaPressed: String(mode === value) });
+// Gasto médio mensal dos últimos 3 meses fechados que têm saídas (base da reserva de emergência).
+function avgMonthlySpend() {
+  const months = [1, 2, 3].map((i) => monthTotals(monthKey(-i)).out).filter((v) => v > 0);
+  if (months.length) return months.reduce((a, b) => a + b, 0) / months.length;
+  return monthTotals(monthKey(0)).out;
+}
+
+/* ---------- paydays ---------- */
+
+const PAYDAYS = [
+  {
+    id: "job1", label: "Job 1", rule: "todo dia 10",
+    next: (from) => { const d = new Date(from.getFullYear(), from.getMonth(), 10); return d < from ? new Date(from.getFullYear(), from.getMonth() + 1, 10) : d; },
+    prev: (before) => { const d = new Date(before.getFullYear(), before.getMonth(), 10); return d < before ? d : new Date(before.getFullYear(), before.getMonth() - 1, 10); },
+  },
+  {
+    id: "job2", label: "Job 2", rule: "a cada 2 semanas",
+    // Âncora: quinta, 29 out 2026.
+    next: (from) => new Date(2026, 9, 29 + Math.max(0, Math.ceil(Math.round((from - new Date(2026, 9, 29)) / DAY) / 14)) * 14),
+    prev: (before) => new Date(2026, 9, 29 + (Math.ceil(Math.round((before - new Date(2026, 9, 29)) / DAY) / 14) - 1) * 14),
+  },
+];
+const paydayReceived = (p, d) => tx.find((t) => t.payday === p.id && t.payDate === iso(d));
+function nextPayday(p) {
+  let date = p.next(startOfDay(new Date()));
+  if (paydayReceived(p, date)) date = p.next(new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1));
+  return date;
+}
+
+function renderPaydays() {
+  const t0 = startOfDay(new Date());
+  const receiveForm = (p, date, label) => {
+    const amount = el("input", { type: "number", step: "0.01", min: "0", placeholder: "US$", value: paydayAmounts[p.id] ?? "", ariaLabel: "Valor recebido" });
+    const btn = el("button", { type: "button", className: "btn", textContent: label });
     btn.addEventListener("click", () => {
-      mode = value;
-      toggle.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+      const n = parseFloat(amount.value);
+      if (!(n > 0)) { amount.focus(); return; }
+      paydayAmounts[p.id] = n;
+      store.set("payday-amounts", paydayAmounts);
+      const payDate = iso(date);
+      tx.push({ id: uid(), date: payDate <= today() ? payDate : today(), desc: "payday · " + p.label, kind: "in", cat: "", amount: n, cur: "USD", payday: p.id, payDate });
+      saveFinance();
+      renderFinance();
     });
-    return btn;
+    return el("div", { className: "inline" }, amount, btn);
   };
-  const toggle = el("div", { className: "move-toggle", role: "group", ariaLabel: "Depósito ou resgate" }, pick("in", "depósito"), pick("out", "resgate"));
-  const input = el("input", { type: "number", step: "0.01", min: "0", placeholder: sym, ariaLabel: "Valor" });
-  const btn = el("button", { type: "button", textContent: "registrar" });
-  btn.addEventListener("click", () => {
-    const v = Math.abs(parseFloat(input.value));
-    if (!v) { input.focus(); return; }
-    tx.push({ id: uid(), date: entryDate(), desc: `${mode === "in" ? "depósito" : "resgate"} · ${acc.name}`, kind: "savings", cat: acc.id, amount: mode === "in" ? v : -v, cur: acc.cur });
-    saveFinance();
-    renderFinance();
-  });
-  return el("div", { className: "yield-form" }, toggle, el("div", { className: "move-row" }, input, btn));
-}
-
-function yieldBox(acc, balance) {
-  const month = selectedMonth();
-  const mine = yields.filter((y) => y.acc === acc.id);
-  const thisMonth = mine.filter((y) => y.date.startsWith(month)).reduce((a, y) => a + y.amount, 0);
-  const total = mine.reduce((a, y) => a + y.amount, 0);
-  const sign = (v) => (v < 0 ? "− " : "+ ") + money(Math.abs(v), acc.cur);
-
-  const sym = acc.cur === "BRL" ? "R$" : "US$";
-  const log = (amount) => {
-    if (!amount) return;
-    yields.push({ id: uid(), acc: acc.id, date: entryDate(), amount: Math.round(amount * 100) / 100 });
-    saveYields();
-    renderFinance();
-  };
-  // Two ways in: type how much it earned, or type the balance the bank shows and let the difference be the earnings.
-  const earnedInput = el("input", { type: "number", step: "0.01", placeholder: sym, ariaLabel: "Quanto rendeu" });
-  const earnedBtn = el("button", { type: "button", textContent: "somar" });
-  earnedBtn.addEventListener("click", () => log(parseFloat(earnedInput.value)));
-  const bankInput = el("input", { type: "number", step: "0.01", placeholder: sym, ariaLabel: "Saldo que aparece no banco" });
-  const bankBtn = el("button", { type: "button", textContent: "atualizar" });
-  bankBtn.addEventListener("click", () => {
-    const v = parseFloat(bankInput.value);
-    if (!isNaN(v)) log(v - balance);
-  });
-  const form = el("div", { className: "yield-form" },
-    el("label", {}, el("span", { textContent: "quanto rendeu?" }), el("div", {}, earnedInput, earnedBtn)),
-    el("span", { className: "yield-or", textContent: "ou" }),
-    el("label", {}, el("span", { textContent: "saldo que aparece no banco" }), el("div", {}, bankInput, bankBtn)));
-  const history = el("ul", { className: "yield-history" },
-    ...mine.filter((y) => y.date.startsWith(month)).map((y) => {
-      const del = el("button", { type: "button", className: "x", textContent: "×", ariaLabel: "Remover rendimento" });
-      del.addEventListener("click", () => { yields = yields.filter((x) => x !== y); saveYields(); renderFinance(); });
-      return el("li", {}, el("span", { textContent: `${y.date.slice(8)}/${y.date.slice(5, 7)}` }), el("strong", { textContent: sign(y.amount) }), del);
-    }));
-  return {
-    figure: el("span", { className: "yield-pill" + (thisMonth < 0 ? " neg" : ""), textContent: sign(thisMonth).replace(" ", "") }),
-    panel: el("div", {}, form, history, el("small", { className: "yield-total", textContent: `total desde o início: ${sign(total)}` })),
-  };
-}
-
-// Emoji buttons on each account: ✉️ opens depósito/resgate, 💰 opens rendimento (investments only).
-const openPanel = {};
-
-function accountActions(acc, balance, type) {
-  const y = type === "invest" ? yieldBox(acc, balance) : null;
-  const panels = { move: () => moveBox(acc), yield: () => y.panel };
-  const btn = (key, emoji, label) => {
-    const b = el("button", { type: "button", className: "acc-emoji", textContent: emoji, ariaLabel: label, ariaPressed: String(openPanel[acc.id] === key) });
-    b.addEventListener("click", () => {
-      openPanel[acc.id] = openPanel[acc.id] === key ? null : key;
-      renderSavings();
-    });
-    return b;
-  };
-  const row = el("div", { className: "acc-actions" }, btn("move", "✉️", "depósito ou resgate"), y ? btn("yield", "💰", "rendimento") : "", y ? y.figure : "");
-  const open = openPanel[acc.id];
-  return el("div", { className: "acc-tools" }, row, open && panels[open] ? el("div", { className: "acc-panel" }, panels[open]()) : "");
-}
-
-function renderAccountList(listId, type) {
-  const list = document.getElementById(listId);
-  const mine = accounts.filter((a) => a.type === type);
-  list.replaceChildren(
-    ...mine.map((acc, i) => {
-      const { deposits, balance } = accountBalance(acc);
-      const other = acc.cur === "BRL" ? "USD" : "BRL";
-      const name = el("input", { value: acc.name, className: "acc-name", ariaLabel: "Nome da conta" });
-      name.addEventListener("change", () => { acc.name = name.value.trim() || acc.name; saveFinance(); renderFinance(); });
-      const base = el("input", { type: "number", step: "0.01", value: acc.base || "", placeholder: "0", ariaLabel: `Saldo base em ${acc.cur}` });
-      base.addEventListener("change", () => { acc.base = parseFloat(base.value) || 0; saveFinance(); renderFinance(); });
-      const li = el("li", { className: `jar ${type === "invest" ? "jar-invest" : ""} jar-${i % 3}` },
-        el("span", { className: "jar-lid", ariaHidden: "true" }),
-        type === "invest" ? el("span", { className: "jar-sticker", textContent: "📈", ariaHidden: "true" }) : "",
-        name,
-        el("strong", { className: "jar-balance", textContent: money(balance, acc.cur) }),
-        el("small", { className: "jar-usd", textContent: "≈ " + money(toCur(balance, acc.cur, other), other) }),
-        el("label", { className: "jar-base" }, el("span", { textContent: `saldo base ${acc.cur === "BRL" ? "R$" : "US$"}` }), base),
-        el("small", { textContent: deposits > 0 ? `+ ${money(deposits, acc.cur)} guardado aqui` : deposits < 0 ? `− ${money(-deposits, acc.cur)} retirado` : "", hidden: !deposits }),
-        accountActions(acc, balance, type));
-      li.dataset.balance = toCur(balance, acc.cur, "BRL");
+  $("paydays").replaceChildren(
+    ...PAYDAYS.map((p) => {
+      let date = p.next(t0);
+      const got = paydayReceived(p, date);
+      if (got) date = p.next(new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1));
+      const d = daysUntil(date);
+      const li = el("li", {},
+        el("div", { className: "row-main" },
+          el("strong", { textContent: p.label }), el("span", { className: "muted", textContent: p.rule }),
+          el("span", { className: "chip " + (d <= 3 ? "good" : ""), textContent: `${fmtDate(date)} · ${whenText(d)}` })));
+      if (got) {
+        li.append(el("div", { className: "row-sub" },
+          el("span", { className: "chip good", textContent: `recebido ${money(got.amount, "USD")} em ${shortDate(got.payDate)}` }),
+          xBtn("Desfazer recebido", () => { tx = tx.filter((t) => t !== got); saveFinance(); renderFinance(); })));
+      } else {
+        li.append(el("div", { className: "row-sub" }, receiveForm(p, date, "Marcar recebido")));
+      }
+      const last = p.prev(t0);
+      if (!paydayReceived(p, last) && daysUntil(last) >= -16) {
+        li.append(el("div", { className: "row-sub warn-row" }, el("span", { textContent: `Pagamento de ${shortDate(iso(last))} não registrado` }), receiveForm(p, last, "Registrar")));
+      }
       return li;
     })
   );
-  // Fill each jar relative to the fullest one in its group.
-  const jars = [...list.children];
-  const fullest = Math.max(0, ...jars.map((j) => +j.dataset.balance));
-  jars.forEach((j) => {
-    const b = +j.dataset.balance;
-    j.style.setProperty("--fill", fullest > 0 && b > 0 ? `${Math.max(10, (b / fullest) * 78)}%` : "0%");
-  });
-  return mine.reduce((a, acc) => a + toCur(accountBalance(acc).balance, acc.cur, "BRL"), 0);
 }
 
-function renderSavings() {
-  const saved = renderAccountList("savings-list", "savings");
-  const invested = renderAccountList("invest-list", "invest");
-  const total = saved + invested;
-  const month = selectedMonth();
-  const earnedBRL = yields.filter((y) => y.date.startsWith(month)).reduce((a, y) => a + toCur(y.amount, accounts.find((x) => x.id === y.acc)?.cur || "BRL", "BRL"), 0);
-  document.getElementById("savings-total").replaceChildren(
-    el("span", { className: "earned", textContent: `rendeu no mês ${earnedBRL < 0 ? "−" : "+"}${money(Math.abs(earnedBRL), "BRL")}` }),
-    el("span", { textContent: `savings ${money(saved, "BRL")}` }),
-    el("span", { textContent: `investimentos ${money(invested, "BRL")}` }),
-    el("span", { className: "all", textContent: `total ${money(total, "BRL")} · ≈ ${money(total / rate(), "USD")}` })
+/* ---------- render ---------- */
+
+function renderFinance() {
+  applyAutopay();
+  $("fin-month").textContent = monthLabel(monthKey());
+  document.querySelectorAll("[data-base]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.base === fin.base)));
+  document.querySelectorAll("[data-view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === fin.view)));
+  document.querySelectorAll("[data-ledger-filter]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.ledgerFilter === fin.filter)));
+  renderFinKpis();
+  renderFinChart();
+  renderSpend();
+  renderBudgets();
+  renderBills();
+  renderPaydays();
+  renderAccounts();
+  renderLedger();
+  renderFx();
+  renderHome();
+}
+
+function renderFinKpis() {
+  const month = monthKey();
+  const t = monthTotals(month);
+  const rolled = fin.view === "rolled";
+  const carry = carryIn(month);
+  const end = rolled ? carry + t.left : t.net;
+  const rateSave = t.income > 0 ? (t.income - t.out) / t.income : NaN;
+  const liquid = totalUSD("savings");
+  const worth = totalUSD();
+  const spend = avgMonthlySpend();
+  const runway = spend > 0 ? liquid / spend : NaN;
+  $("fin-kpis").replaceChildren(
+    kpi("Entrou", show(t.income), showOther(t.income)),
+    kpi("Saiu", show(t.out), showOther(t.out)),
+    kpi(rolled ? "Saldo acumulado" : end >= 0 ? "Superávit do mês" : "Déficit do mês", show(end), rolled ? `inclui ${show(carry)} do mês passado` : showOther(end), end >= 0 ? "good" : "bad"),
+    kpi("Taxa de poupança", pct(rateSave), "meta: 20% da renda", !isFinite(rateSave) ? "" : rateSave >= 0.2 ? "good" : rateSave >= 0 ? "warn" : "bad"),
+    kpi("Patrimônio", show(worth), `reservas ${show(liquid)} · invest. ${show(worth - liquid)}`),
+    kpi("Reserva de emergência", isFinite(runway) ? runway.toFixed(1).replace(".", ",") + " meses" : "—", "meta: 3 a 6 meses de gastos", !isFinite(runway) ? "" : runway >= 3 ? "good" : runway >= 1 ? "warn" : "bad"),
+  );
+
+  $("note-financas").textContent = `→ poupança ${pct(rateSave)} · reserva de ${isFinite(runway) ? runway.toFixed(1).replace(".", ",") : "—"} meses`;
+  const box = $("fin-carry");
+  box.replaceChildren();
+  if (rolled) {
+    const edit = el("input", { type: "number", step: "0.01", value: Math.round(conv(carry) * 100) / 100, ariaLabel: "Valor que veio do mês passado" });
+    edit.addEventListener("change", () => {
+      const v = parseFloat(edit.value) || 0;
+      rollover[month] = fin.base === "BRL" ? v / rate() : v;
+      saveFinance();
+      renderFinance();
+    });
+    const restart = el("button", { type: "button", className: "btn", textContent: "Começar do zero" });
+    restart.addEventListener("click", () => { rollover[month] = 0; saveFinance(); renderFinance(); });
+    box.append(el("div", { className: "notice" },
+      el("span", { textContent: `Veio do mês passado (${sym()}):` }), edit, restart,
+      month in rollover ? (() => { const b = el("button", { type: "button", className: "btn", textContent: "Voltar ao automático" }); b.addEventListener("click", () => { delete rollover[month]; saveFinance(); renderFinance(); }); return b; })() : null));
+  }
+}
+
+function renderFinChart() {
+  const svg = $("fin-chart");
+  const months = [...Array(6)].map((_, i) => shiftMonth(monthKey(), i - 5));
+  const rolled = fin.view === "rolled";
+  const vals = months.map((m) => (rolled ? carryIn(m) + monthTotals(m).left : monthTotals(m).net));
+  const max = Math.max(50, ...vals.map(Math.abs)) * 1.2;
+  const L = 16, R = 344, top = 20, bottom = 150, mid = (top + bottom) / 2;
+  const slot = (R - L) / months.length;
+  const y = (v) => mid - (v / max) * ((bottom - top) / 2);
+  const fmt = (v) => `${v < 0 ? "−" : "+"}${fin.base === "BRL" ? "R$" : "$"}${Math.round(Math.abs(conv(v))).toLocaleString(fin.base === "BRL" ? "pt-BR" : "en-US")}`;
+  let out = `<line x1="${L}" x2="${R}" y1="${mid}" y2="${mid}" class="zero" />`;
+  months.forEach((m, i) => {
+    const v = vals[i];
+    const x = L + slot * i + slot * 0.2, w = slot * 0.6;
+    const y0 = Math.min(y(v), mid), h = Math.max(1, Math.abs(y(v) - mid));
+    const cur = i === months.length - 1;
+    out += `<rect x="${x}" y="${y0}" width="${w}" height="${h}" rx="3" class="bar ${v >= 0 ? "pos" : "neg"}${cur ? " cur" : ""}"><title>${monthLabel(m)}: ${fmt(v)}</title></rect>`;
+    if (v !== 0) out += `<text x="${x + w / 2}" y="${v >= 0 ? y0 - 5 : y0 + h + 12}" text-anchor="middle" class="val">${fmt(v)}</text>`;
+    out += `<text x="${x + w / 2}" y="172" text-anchor="middle" class="lab${cur ? " cur" : ""}">${monthLabel(m, { month: "short" })}</text>`;
+  });
+  svg.innerHTML = out;
+  const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+  $("fin-chart-note").textContent = `${rolled ? "Saldo acumulado ao fim de cada mês" : "Entrou − saiu em cada mês"} · média ${fmt(avg)} · convertido na cotação de hoje`;
+}
+
+function renderSpend() {
+  const outs = inMonth(monthKey()).filter((t) => t.kind === "out");
+  const areas = CATEGORIES.map((c) => ({ ...c, total: sumUSD(outs.filter((t) => t.cat === c.id)) })).filter((c) => c.total > 0).sort((a, b) => b.total - a.total);
+  const all = areas.reduce((a, b) => a + b.total, 0);
+  const svg = $("spend-pie");
+  if (!areas.length) {
+    svg.innerHTML = '<circle cx="100" cy="100" r="70" class="ring-empty" /><text x="100" y="105" class="donut-center">sem gastos</text>';
+    $("spend-legend").replaceChildren(el("li", { className: "empty", textContent: "Nenhuma saída neste mês." }));
+    return;
+  }
+  const r = 70, C = 2 * Math.PI * r;
+  let acc = 0;
+  svg.innerHTML = areas.map((a) => {
+    const len = (a.total / all) * C;
+    const s = `<circle cx="100" cy="100" r="${r}" fill="none" stroke="${CAT_COLORS[a.id]}" stroke-width="26" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-acc}" transform="rotate(-90 100 100)"><title>${a.label}: ${Math.round((a.total / all) * 100)}%</title></circle>`;
+    acc += len;
+    return s;
+  }).join("") + `<text x="100" y="98" class="donut-center">${show(all)}</text><text x="100" y="116" class="donut-sub">no mês</text>`;
+  $("spend-legend").replaceChildren(...areas.map((a) => el("li", {},
+    el("span", { className: "swatch", style: `background:${CAT_COLORS[a.id]}` }),
+    el("span", { textContent: a.label }),
+    el("strong", { textContent: show(a.total) }),
+    el("span", { className: "muted", textContent: Math.round((a.total / all) * 100) + "%" }))));
+}
+
+function renderBudgets() {
+  const month = monthKey();
+  const outs = inMonth(month).filter((t) => t.kind === "out");
+  // Em meses em andamento, compara o gasto com o ritmo esperado até hoje.
+  const now = new Date();
+  const isCurrent = fin.offset === 0;
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const elapsed = isCurrent ? now.getDate() / daysInMonth : 1;
+  $("budgets").replaceChildren(
+    ...BUCKETS.map((b) => {
+      const spent = sumUSD(outs.filter((t) => t.cat === b.id));
+      const limit = budgets[b.id] || 0;
+      const used = limit ? spent / limit : 0;
+      const tone = !limit ? "" : used > 1 ? "bad" : used > elapsed + 0.1 ? "warn" : "good";
+      const input = el("input", { type: "number", min: "0", step: "10", placeholder: "limite", value: limit ? Math.round(conv(limit)) : "", ariaLabel: `Limite mensal de ${b.label} em ${sym()}` });
+      input.addEventListener("change", () => {
+        const v = parseFloat(input.value);
+        if (v > 0) budgets[b.id] = fin.base === "BRL" ? v / rate() : v;
+        else delete budgets[b.id];
+        saveFinance();
+        renderBudgets();
+      });
+      const items = outs.filter((t) => t.cat === b.id).sort((x, y) => y.date.localeCompare(x.date));
+      const open = !!fin.open[b.id];
+      const toggle = el("button", { type: "button", className: "link", textContent: open ? "esconder" : `${items.length} lançamento${items.length === 1 ? "" : "s"}` });
+      toggle.addEventListener("click", () => { fin.open[b.id] = !open; renderBudgets(); });
+      return el("div", { className: "budget " + tone },
+        el("div", { className: "budget-head" },
+          el("span", { className: "budget-name", textContent: b.label }),
+          el("strong", { textContent: show(spent) }),
+          el("span", { className: "muted" }, "de ", input, " ", sym())),
+        el("div", { className: "progress" }, el("span", { style: `width:${Math.min(100, used * 100)}%` }),
+          limit && isCurrent ? el("i", { className: "pace", style: `left:${elapsed * 100}%`, title: "Ritmo esperado até hoje" }) : null),
+        el("div", { className: "budget-foot" },
+          el("span", { className: "muted", textContent: limit ? (used > 1 ? `passou ${show(spent - limit)}` : `restam ${show(limit - spent)}`) : "sem limite definido" }),
+          toggle),
+        open ? el("ul", { className: "mini-list" }, ...items.map((t) => el("li", {},
+          el("span", { className: "muted", textContent: shortDate(t.date) }), el("span", { textContent: t.desc }), el("strong", { textContent: money(t.amount, t.cur) }),
+          xBtn("Apagar gasto", () => { tx = tx.filter((x) => x !== t); saveFinance(); renderFinance(); })))) : null);
+    })
   );
 }
 
-/* ---------- finance: fixed expenses ---------- */
-
 function renderBills() {
-  const list = document.getElementById("bills-list");
-  const month = selectedMonth();
+  const month = monthKey();
   const isCurrent = fin.offset === 0;
-  list.replaceChildren(
+  $("bills-list").replaceChildren(
     ...bills.map((bill) => {
       const paid = tx.find((t) => t.bill === bill.id && t.date.startsWith(month));
-      const name = el("input", { value: bill.name, className: "bill-name", ariaLabel: "Nome" });
-      name.addEventListener("change", () => { bill.name = name.value.trim() || bill.name; saveFinance(); renderFinance(); });
-      const amount = el("input", { type: "number", step: "0.01", min: "0", value: bill.amount ?? "", placeholder: "valor", ariaLabel: "Valor" });
+      const name = el("input", { className: "plain", value: bill.name, ariaLabel: "Nome" });
+      name.addEventListener("change", () => { bill.name = name.value.trim() || bill.name; saveFinance(); });
+      const amount = el("input", { type: "number", step: "0.01", min: "0", value: bill.amount ?? "", placeholder: "US$", ariaLabel: "Valor em US$" });
       amount.addEventListener("change", () => { bill.amount = amount.value === "" ? null : parseFloat(amount.value); saveFinance(); });
-      const day = el("input", { type: "number", min: "1", max: "31", value: bill.day ?? "", placeholder: "—", ariaLabel: "Dia do vencimento" });
-      day.addEventListener("change", () => { bill.day = day.value === "" ? null : parseInt(day.value, 10); saveFinance(); renderBills(); });
-
-      const auto = el("label", { className: "bill-auto", title: "Débito automático: entra como pago todo mês" },
-        el("input", { type: "checkbox", checked: !!bill.auto }), el("span", { textContent: "auto" }));
+      const day = el("input", { type: "number", min: "1", max: "31", value: bill.day ?? "", placeholder: "dia", ariaLabel: "Dia do vencimento" });
+      day.addEventListener("change", () => { bill.day = day.value === "" ? null : parseInt(day.value, 10); saveFinance(); renderFinance(); });
+      const auto = el("label", { className: "check", title: "Débito automático: entra como pago todo mês" }, el("input", { type: "checkbox", checked: !!bill.auto }), "auto");
       auto.firstChild.addEventListener("change", () => {
         bill.auto = auto.firstChild.checked;
-        if (bill.auto) {
-          bill.since = iso(new Date()).slice(0, 7);
-          bill.skip = [];
-        }
+        if (bill.auto) { bill.since = today().slice(0, 7); bill.skip = []; }
         saveFinance();
         renderFinance();
       });
-
-      let status = "monthly", statusText = "mensal";
-      if (paid) {
-        status = "paid";
-        statusText = bill.auto ? "pago (auto) ✓" : "pago ✓";
-      } else if (bill.day && isCurrent) {
+      let chip;
+      if (paid) chip = el("span", { className: "chip good", textContent: bill.auto ? "pago (auto)" : "pago" });
+      else if (bill.day && isCurrent) {
         const d = daysUntil(parseIso(`${month}-${pad(bill.day)}`));
-        status = d < 0 ? "late" : d <= 5 ? "approaching" : "upcoming";
-        statusText = d < 0 ? `atrasado (${whenText(d)})` : `vence ${whenText(d)}`;
-      } else if (bill.day) {
-        statusText = `todo dia ${bill.day}`;
-      }
-
-      const pay = el("button", { type: "button", className: "pay", textContent: paid ? "desfazer" : "marcar pago" });
+        chip = el("span", { className: "chip " + (d < 0 ? "bad" : d <= 5 ? "warn" : ""), textContent: d < 0 ? `atrasada ${whenText(d)}` : `vence ${whenText(d)}` });
+      } else chip = el("span", { className: "chip", textContent: bill.day ? `dia ${bill.day}` : "mensal" });
+      const pay = el("button", { type: "button", className: "btn", textContent: paid ? "Desfazer" : "Pagar" });
       pay.addEventListener("click", () => {
         if (paid) {
           tx = tx.filter((t) => t !== paid);
-          // Undoing an autopay month: remember it so it doesn't come back.
           if (bill.auto) bill.skip = [...(bill.skip || []), month];
         } else {
-          if (!(bill.amount > 0)) { amount.focus(); amount.classList.add("need"); return; }
-          const date = bill.day ? billDate(bill, month) : entryDate();
-          tx.push({ id: uid(), date, desc: bill.name, kind: "out", cat: "fixed", amount: bill.amount, cur: "USD", bill: bill.id });
+          if (!(bill.amount > 0)) { amount.focus(); return; }
+          tx.push({ id: uid(), date: bill.day ? billDate(bill, month) : entryDate(), desc: bill.name, kind: "out", cat: "fixed", amount: bill.amount, cur: "USD", bill: bill.id });
           if (bill.skip) bill.skip = bill.skip.filter((m) => m !== month);
         }
         saveFinance();
         renderFinance();
       });
-      const del = el("button", { type: "button", className: "x", textContent: "×", ariaLabel: "Remover conta fixa" });
-      del.addEventListener("click", () => { bills = bills.filter((b) => b !== bill); saveFinance(); renderBills(); });
-
-      return el("li", { className: "bill " + status },
-        name,
-        el("label", { className: "bill-field" }, el("span", { textContent: "US$" }), amount),
-        el("label", { className: "bill-field" }, el("span", { textContent: "dia" }), day),
-        auto,
-        el("span", { className: "bill-status", textContent: statusText }),
-        pay, del);
+      return el("li", { className: paid ? "paid" : "" },
+        el("div", { className: "row-main" }, name, chip),
+        el("div", { className: "row-sub" }, el("label", { className: "field" }, "US$", amount), el("label", { className: "field" }, "dia", day), auto, pay,
+          xBtn("Remover conta fixa", () => { bills = bills.filter((b) => b !== bill); saveFinance(); renderFinance(); })));
     })
   );
 }
-
-document.getElementById("bills-form")?.addEventListener("submit", (e) => {
+$("bills-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const f = e.target;
-  bills.push({
-    id: uid(), name: f.name.value.trim(),
-    amount: f.amount.value === "" ? null : parseFloat(f.amount.value),
-    day: f.day.value === "" ? null : parseInt(f.day.value, 10),
-  });
+  bills.push({ id: uid(), name: f.name.value.trim(), amount: f.amount.value === "" ? null : parseFloat(f.amount.value), day: f.day.value === "" ? null : parseInt(f.day.value, 10) });
   saveFinance();
   f.reset();
-  renderBills();
+  renderFinance();
 });
 
-/* ---------- finance: buckets ---------- */
-
-function renderBuckets() {
-  const box = document.getElementById("buckets");
-  const month = inMonth(selectedMonth());
-  box.replaceChildren(
-    ...BUCKETS.map((b, i) => {
-      const items = month.filter((t) => t.kind === "out" && t.cat === b.id).sort((x, y) => y.date.localeCompare(x.date));
-      const form = el("form", { className: "bucket-form" },
-        el("input", { name: "desc", placeholder: "o quê?", required: true, ariaLabel: `Gasto em ${b.label}` }),
-        el("input", { name: "amount", type: "number", step: "0.01", min: "0", placeholder: fin.base === "BRL" ? "R$" : "$", required: true, ariaLabel: "Valor" }),
-        el("select", { name: "cur", ariaLabel: "Moeda" }, el("option", { textContent: "BRL" }), el("option", { textContent: "USD" })),
-        el("button", { type: "submit", textContent: "+", ariaLabel: "Adicionar gasto" }));
-      form.cur.value = fin.base;
-      form.addEventListener("submit", (e) => {
-        e.preventDefault();
-        tx.push({ id: uid(), date: entryDate(), desc: form.desc.value.trim(), kind: "out", cat: b.id, amount: parseFloat(form.amount.value) || 0, cur: form.cur.value });
-        saveFinance();
-        renderFinance();
-        document.querySelector(`.bucket-${b.id} input`)?.focus();
-      });
-      return el("article", { className: `bucket bucket-${b.id} tone-${i}` },
-        el("span", { className: "bucket-sticker", textContent: b.sticker, ariaHidden: "true", style: `--r:${tilt(b.id, 12)}deg` }),
-        el("h4", { textContent: b.label }),
-        el("strong", { className: "bucket-total", textContent: show(sumUSD(items)) }),
-        el("ul", { className: "bucket-items" },
-          ...(items.length
-            ? items.map((t) => {
-                const del = el("button", { type: "button", className: "x", textContent: "×", ariaLabel: "Remover gasto" });
-                del.addEventListener("click", () => { tx = tx.filter((x) => x !== t); saveFinance(); renderFinance(); });
-                return el("li", {},
-                  el("span", { className: "bi-date", textContent: t.date.slice(8) + "/" + t.date.slice(5, 7) }),
-                  el("span", { className: "bi-desc", textContent: t.desc }),
-                  el("span", { className: "bi-amt", textContent: money(t.amount, t.cur) }),
-                  del);
-              })
-            : [el("li", { className: "empty", textContent: "nada ainda" })])),
-        form);
-    })
+function renderAccounts() {
+  const month = monthKey();
+  const body = $("accounts-body");
+  body.replaceChildren(
+    ...accounts.map((acc) => {
+      const { balance } = accountBalance(acc);
+      const other = acc.cur === "BRL" ? "USD" : "BRL";
+      const earned = yields.filter((y) => y.acc === acc.id && y.date.startsWith(month)).reduce((a, y) => a + y.amount, 0);
+      const name = el("input", { className: "plain", value: acc.name, ariaLabel: "Nome da conta" });
+      name.addEventListener("change", () => { acc.name = name.value.trim() || acc.name; saveFinance(); renderFinance(); });
+      const panelBtn = (key, label) => {
+        const b = el("button", { type: "button", className: "btn", textContent: label, ariaPressed: String(fin.open["acc-" + acc.id] === key) });
+        b.addEventListener("click", () => { fin.open["acc-" + acc.id] = fin.open["acc-" + acc.id] === key ? null : key; renderAccounts(); });
+        return b;
+      };
+      const row = el("tr", {},
+        el("td", {}, name),
+        el("td", {}, el("span", { className: "chip " + (acc.type === "invest" ? "prio-baixa" : ""), textContent: acc.type === "invest" ? "Investimento" : "Reserva" }), " ", el("span", { className: "muted", textContent: acc.cur })),
+        el("td", { className: "num" }, el("strong", { textContent: money(balance, acc.cur) })),
+        el("td", { className: "num muted", textContent: "≈ " + money(toCur(balance, acc.cur, other), other) }),
+        el("td", { className: "num " + (earned > 0 ? "pos" : earned < 0 ? "neg" : "muted"), textContent: acc.type === "invest" ? (earned < 0 ? "−" : "+") + money(Math.abs(earned), acc.cur) : "—" }),
+        el("td", { className: "actions" }, panelBtn("move", "Depositar / resgatar"), acc.type === "invest" ? panelBtn("yield", "Rendimento") : null, panelBtn("base", "Saldo base")));
+      const open = fin.open["acc-" + acc.id];
+      if (!open) return [row];
+      return [row, el("tr", { className: "panel-row" }, el("td", { colSpan: 6 }, accountPanel(acc, open, balance)))];
+    }).flat()
   );
+  const saved = totalUSD("savings"), inv = totalUSD("invest");
+  const earnedBRL = yields.filter((y) => y.date.startsWith(month)).reduce((a, y) => a + toCur(y.amount, accounts.find((x) => x.id === y.acc)?.cur || "BRL", "BRL"), 0);
+  $("savings-total").textContent = `total ${money((saved + inv) * rate(), "BRL")} ≈ ${money(saved + inv, "USD")} · rendeu no mês ${earnedBRL < 0 ? "−" : "+"}${money(Math.abs(earnedBRL), "BRL")}`;
 }
 
-/* ---------- finance: ledger ---------- */
+function accountPanel(acc, kind, balance) {
+  const s = acc.cur === "BRL" ? "R$" : "US$";
+  if (kind === "base") {
+    const base = el("input", { type: "number", step: "0.01", value: acc.base || "", placeholder: "0", ariaLabel: `Saldo base em ${acc.cur}` });
+    base.addEventListener("change", () => { acc.base = parseFloat(base.value) || 0; saveFinance(); renderFinance(); });
+    return el("div", { className: "inline" }, el("span", { className: "muted", textContent: `Saldo inicial (${s}), antes dos lançamentos:` }), base);
+  }
+  if (kind === "move") {
+    const mode = el("select", { ariaLabel: "Depósito ou resgate" }, el("option", { value: "in", textContent: "Depósito" }), el("option", { value: "out", textContent: "Resgate" }));
+    const input = el("input", { type: "number", step: "0.01", min: "0", placeholder: s, ariaLabel: "Valor" });
+    const btn = el("button", { type: "button", className: "btn btn-primary", textContent: "Registrar" });
+    btn.addEventListener("click", () => {
+      const v = Math.abs(parseFloat(input.value));
+      if (!v) { input.focus(); return; }
+      tx.push({ id: uid(), date: entryDate(), desc: `${mode.value === "in" ? "depósito" : "resgate"} · ${acc.name}`, kind: "savings", cat: acc.id, amount: mode.value === "in" ? v : -v, cur: acc.cur });
+      saveFinance();
+      renderFinance();
+    });
+    return el("div", { className: "inline" }, mode, input, btn, el("span", { className: "muted", textContent: "entra nos lançamentos como reserva" }));
+  }
+  // rendimento: digite quanto rendeu, ou o saldo que o banco mostra
+  const month = monthKey();
+  const log = (amount) => {
+    if (!amount) return;
+    yields.push({ id: uid(), acc: acc.id, date: entryDate(), amount: Math.round(amount * 100) / 100 });
+    saveFinance();
+    renderFinance();
+  };
+  const earned = el("input", { type: "number", step: "0.01", placeholder: s, ariaLabel: "Quanto rendeu" });
+  const b1 = el("button", { type: "button", className: "btn", textContent: "Somar" });
+  b1.addEventListener("click", () => log(parseFloat(earned.value)));
+  const bank = el("input", { type: "number", step: "0.01", placeholder: s, ariaLabel: "Saldo que aparece no banco" });
+  const b2 = el("button", { type: "button", className: "btn", textContent: "Atualizar" });
+  b2.addEventListener("click", () => { const v = parseFloat(bank.value); if (!isNaN(v)) log(v - balance); });
+  const hist = yields.filter((y) => y.acc === acc.id && y.date.startsWith(month));
+  return el("div", { className: "stack-sm" },
+    el("div", { className: "inline" }, el("span", { className: "muted", textContent: "Quanto rendeu:" }), earned, b1, el("span", { className: "muted", textContent: "ou saldo no banco:" }), bank, b2),
+    hist.length ? el("ul", { className: "mini-list" }, ...hist.map((y) => el("li", {},
+      el("span", { className: "muted", textContent: shortDate(y.date) }), el("strong", { textContent: (y.amount < 0 ? "−" : "+") + money(Math.abs(y.amount), acc.cur) }),
+      xBtn("Remover rendimento", () => { yields = yields.filter((x) => x !== y); saveFinance(); renderFinance(); })))) : null);
+}
 
+const KIND_LABEL = { in: "Entrada", out: "Saída", savings: "Reserva" };
 const catOptions = (kind) =>
-  kind === "out"
-    ? [...BUCKETS.map((b) => [b.id, b.label]), [FIXED.id, FIXED.label]]
-    : kind === "savings"
-      ? accounts.map((a) => [a.id, `${a.type === "invest" ? "📈 " : "🐷 "}${a.name} (${a.cur === "BRL" ? "R$" : "US$"})`])
-      : [["", "—"]];
+  kind === "out" ? CATEGORIES.map((c) => [c.id, c.label])
+  : kind === "savings" ? accounts.map((a) => [a.id, `${a.name} (${a.cur})`])
+  : [["", "—"]];
 const fillSelect = (select, kind, value) => {
   select.replaceChildren(...catOptions(kind).map(([v, l]) => el("option", { value: v, textContent: l })));
   if (value != null && [...select.options].some((o) => o.value === value)) select.value = value;
@@ -894,49 +889,43 @@ const fillSelect = (select, kind, value) => {
 };
 
 function renderLedger() {
-  const body = document.getElementById("ledger-body");
   const commit = () => { saveFinance(); renderFinance(); };
-  const rows = inMonth(selectedMonth()).sort((a, b) => b.date.localeCompare(a.date));
-  body.replaceChildren(
+  const rows = inMonth(monthKey()).filter((t) => fin.filter === "all" || t.kind === fin.filter).sort((a, b) => b.date.localeCompare(a.date));
+  $("ledger-body").replaceChildren(
     ...rows.map((row) => {
-      const date = el("input", { type: "date", value: row.date, ariaLabel: "Data" });
+      const date = el("input", { type: "date", className: "mini-date", value: row.date, ariaLabel: "Data" });
       date.addEventListener("change", () => { if (date.value) { row.date = date.value; commit(); } });
-      const desc = el("input", { value: row.desc, ariaLabel: "Descrição" });
+      const desc = el("input", { className: "plain", value: row.desc, ariaLabel: "Descrição" });
       desc.addEventListener("change", () => { row.desc = desc.value; commit(); });
-      const kind = el("select", { ariaLabel: "Tipo" }, ...["in", "out", "savings"].map((k) => el("option", { value: k, textContent: k })));
+      const kind = el("select", { className: "mini-select", ariaLabel: "Tipo" }, ...Object.entries(KIND_LABEL).map(([v, l]) => el("option", { value: v, textContent: l })));
       kind.value = row.kind;
-      const cat = el("select", { ariaLabel: "Bucket ou conta" });
+      const cat = el("select", { className: "mini-select", ariaLabel: "Categoria ou conta" });
       fillSelect(cat, row.kind, row.cat);
       kind.addEventListener("change", () => { row.kind = kind.value; fillSelect(cat, row.kind); row.cat = cat.value; delete row.bill; commit(); });
       cat.addEventListener("change", () => { row.cat = cat.value; commit(); });
-      // Negative amounts are allowed: a negative savings entry is a withdrawal from that account.
-      const amount = el("input", { type: "number", step: "0.01", value: row.amount, ariaLabel: "Valor" });
+      const amount = el("input", { type: "number", step: "0.01", className: "num-input", value: row.amount, ariaLabel: "Valor" });
       amount.addEventListener("change", () => { row.amount = parseFloat(amount.value) || 0; commit(); });
-      const cur = el("select", { ariaLabel: "Moeda" }, el("option", { textContent: "USD" }), el("option", { textContent: "BRL" }));
+      const cur = el("select", { className: "mini-select", ariaLabel: "Moeda" }, el("option", { textContent: "USD" }), el("option", { textContent: "BRL" }));
       cur.value = row.cur;
       cur.addEventListener("change", () => { row.cur = cur.value; commit(); });
-      const del = el("button", { type: "button", className: "x", textContent: "×", ariaLabel: "Remover linha" });
-      del.addEventListener("click", () => { tx = tx.filter((r) => r !== row); commit(); });
-      return el("tr", { className: row.kind + (row.kind === "savings" && row.amount < 0 ? " withdraw" : "") },
+      return el("tr", { className: "k-" + row.kind },
         el("td", {}, date), el("td", {}, desc), el("td", {}, kind), el("td", {}, cat),
-        el("td", {}, amount), el("td", {}, cur), el("td", {}, del));
+        el("td", { className: "num" }, amount), el("td", {}, cur), el("td", {}, xBtn("Apagar lançamento", () => { tx = tx.filter((r) => r !== row); commit(); })));
     })
   );
-  if (!rows.length) {
-    body.append(el("tr", {}, el("td", { colSpan: 7, className: "empty", textContent: "nada logado neste mês ainda." })));
-  }
-  const form = document.getElementById("ledger-form");
-  if (!form.date.value) {
+  if (!rows.length) $("ledger-body").append(el("tr", {}, el("td", { colSpan: 7, className: "empty", textContent: "Nenhum lançamento neste mês." })));
+  const form = $("ledger-form");
+  if (!form.date.value || form.dataset.month !== monthKey()) {
     form.date.value = entryDate();
     form.cur.value = fin.base;
+    form.dataset.month = monthKey();
   }
-  const keep = form.cat.value;
-  fillSelect(form.cat, form.kind.value, keep);
+  fillSelect(form.cat, form.kind.value, form.cat.value);
 }
 
-const ledgerForm = document.getElementById("ledger-form");
-ledgerForm?.kind.addEventListener("change", () => fillSelect(ledgerForm.cat, ledgerForm.kind.value));
-ledgerForm?.addEventListener("submit", (e) => {
+const ledgerForm = $("ledger-form");
+ledgerForm.kind.addEventListener("change", () => fillSelect(ledgerForm.cat, ledgerForm.kind.value));
+ledgerForm.addEventListener("submit", (e) => {
   e.preventDefault();
   const f = e.target;
   tx.push({ id: uid(), date: f.date.value, desc: f.desc.value.trim(), kind: f.kind.value, cat: f.cat.value, amount: parseFloat(f.amount.value) || 0, cur: f.cur.value });
@@ -947,116 +936,23 @@ ledgerForm?.addEventListener("submit", (e) => {
   renderFinance();
 });
 
-/* ---------- post-it notes (reminders + upcoming) ---------- */
+$("fin-prev").addEventListener("click", () => { fin.offset--; renderFinance(); });
+$("fin-next").addEventListener("click", () => { fin.offset++; renderFinance(); });
+document.querySelectorAll("[data-base]").forEach((b) =>
+  b.addEventListener("click", () => { fin.base = b.dataset.base; store.set("fin-base", fin.base); ledgerForm.cur.value = fin.base; renderFinance(); })
+);
+document.querySelectorAll("[data-view]").forEach((b) =>
+  b.addEventListener("click", () => { fin.view = b.dataset.view; store.set("fin-view", fin.view); renderFinance(); })
+);
+document.querySelectorAll("[data-ledger-filter]").forEach((b) =>
+  b.addEventListener("click", () => { fin.filter = b.dataset.ledgerFilter; renderFinance(); })
+);
 
-function setupNotes(form) {
-  const key = form.dataset.notes;
-  const board = document.querySelector(`[data-notes-board="${key}"]`);
-  let notes = store.get("notes:" + key, []);
-  const save = () => store.set("notes:" + key, notes);
-  const render = () => {
-    const sorted = [...notes].sort((a, b) => (a.date || "9999").localeCompare(b.date || "9999"));
-    board.replaceChildren(
-      ...sorted.map((n) => {
-        const text = el("div", { className: "note-text", contentEditable: "true", textContent: n.text });
-        text.addEventListener("blur", () => { n.text = text.textContent.trim(); save(); });
-        const date = el("input", { type: "date", value: n.date || "", ariaLabel: "Data" });
-        date.addEventListener("change", () => { n.date = date.value; save(); render(); });
-        const del = el("button", { type: "button", className: "x", textContent: "×", ariaLabel: "Remover post-it" });
-        del.addEventListener("click", () => { notes = notes.filter((x) => x !== n); save(); render(); });
-        let when = "";
-        let cls = "";
-        if (n.date) {
-          const d = daysUntil(parseIso(n.date));
-          when = whenText(d);
-          cls = d < 0 ? " late" : d <= 3 ? " soon" : "";
-        }
-        return el("article", { className: `postit note ${n.color}${cls}`, style: `--r:${tilt(n.id, 3)}deg` },
-          text,
-          el("div", { className: "note-meta" }, date, el("span", { className: "note-when", textContent: when }), del));
-      })
-    );
-    if (!notes.length) board.append(el("p", { className: "empty", textContent: "nenhum post-it ainda." }));
-  };
-  form.addEventListener("submit", (e) => {
-    e.preventDefault();
-    notes.push({ id: uid(), text: form.text.value.trim(), date: form.date.value, color: POSTIT_COLORS[notes.length % POSTIT_COLORS.length] });
-    save();
-    form.reset();
-    form.text.focus();
-    render();
-  });
-  render();
-}
-document.querySelectorAll("form[data-notes]").forEach(setupNotes);
+/* ======================================================================
+   BEM-ESTAR
+   ====================================================================== */
 
-/* ---------- to-do lists ---------- */
-
-document.querySelectorAll(".paper[data-list]").forEach((box) => {
-  const key = "todo:" + box.dataset.list;
-  const dated = box.classList.contains("dated");
-  let items = store.get(key, []);
-  const list = box.querySelector(".todo-list");
-  const save = () => store.set(key, items);
-  const render = () => {
-    const shown = dated ? [...items].sort((a, b) => (a.done - b.done) || (a.date || "9999").localeCompare(b.date || "9999")) : items;
-    list.replaceChildren(
-      ...shown.map((it) => {
-        const check = el("input", { type: "checkbox", checked: it.done, ariaLabel: "Feito" });
-        const text = el("input", { type: "text", value: it.text, className: "todo-text", ariaLabel: "Tarefa" });
-        const del = el("button", { type: "button", className: "x", textContent: "×", ariaLabel: "Remover" });
-        const li = el("li", { className: it.done ? "done" : "" }, el("label", { className: "hand-check" }, check, el("span")), text);
-        if (dated) {
-          const days = it.date ? daysUntil(parseIso(it.date)) : null;
-          const due = el("span", {
-            className: "due" + (days == null ? "" : days < 0 && !it.done ? " late" : days <= 3 && !it.done ? " soon" : ""),
-            textContent: it.date
-              ? `${it.date.slice(8)}/${it.date.slice(5, 7)}${days === 0 ? " · hoje" : days === 1 ? " · amanhã" : days < 0 ? " · atrasada" : ` · ${days}d`}`
-              : "sem data",
-            title: it.date ? whenText(days) : "",
-          });
-          li.append(due);
-        }
-        li.append(del);
-        check.addEventListener("change", () => { it.done = check.checked; save(); dated ? render() : (li.className = it.done ? "done" : ""); renderNotebooks(); });
-        text.addEventListener("change", () => { it.text = text.value; save(); });
-        del.addEventListener("click", () => { items = items.filter((x) => x !== it); save(); render(); renderNotebooks(); });
-        return li;
-      })
-    );
-  };
-  box.querySelector(".todo-form").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const [input, date] = e.target.querySelectorAll("input");
-    if (!input.value.trim()) return;
-    items.push({ id: uid(), text: input.value.trim(), done: false, ...(dated ? { date: date.value } : {}) });
-    input.value = "";
-    if (dated) date.value = "";
-    save();
-    render();
-    renderNotebooks();
-  });
-  render();
-});
-
-// Little status line on each UF notebook cover: open tasks + next due thing.
-function renderNotebooks() {
-  document.querySelectorAll("[data-notebook]").forEach((nb) => {
-    const key = nb.dataset.notebook;
-    const lists = ["", "-assignments", "-study"].map((suffix) => store.get("todo:" + key + suffix, []));
-    const open = lists.flat().filter((t) => !t.done).length;
-    const dated = [...lists[1].filter((t) => !t.done && t.date), ...store.get("notes:upcoming-" + key, []).filter((n) => n.date)]
-      .map((t) => t.date)
-      .filter((d) => daysUntil(parseIso(d)) >= 0)
-      .sort();
-    const next = dated[0] ? `próximo: ${whenText(daysUntil(parseIso(dated[0])))}` : "nada marcado";
-    nb.querySelector(".nb-status").textContent = `${open} pendente${open === 1 ? "" : "s"} · ${next}`;
-  });
-}
-
-/* ---------- habit tracker with stickers (wellness) ---------- */
-
-const HABITS = [
+const DEFAULT_HABITS = [
   { name: "alimentação saudável", sticker: "🥗" },
   { name: "água", sticker: "💧" },
   { name: "treino", sticker: "🏋️" },
@@ -1066,557 +962,318 @@ const HABITS = [
   { name: "meditação", sticker: "🕯️" },
   { name: "news", sticker: "📰" },
 ];
-const STICKERS = ["🥗", "💧", "🏋️", "🏃‍♀️", "🧘‍♀️", "📖", "🕯️", "📰", "⭐", "🌸", "💖", "✨", "🍓"];
-const habits = { data: store.get("habits", {}), offset: 0, selected: null };
-
-function weekStart(offset) {
-  const today = startOfDay(new Date());
-  return new Date(today.getFullYear(), today.getMonth(), today.getDate() - ((today.getDay() + 6) % 7) + offset * 7);
+let habitList = store.get("habit-list", DEFAULT_HABITS);
+// Registro por dia: { "YYYY-MM-DD": { "água": "💧", ... } }; qualquer valor preenchido conta como feito.
+const habitData = store.get("habits", {});
+const well = { offset: 0 };
+const isDone = (day, name) => !!habitData[day]?.[name];
+function toggleHabit(day, h) {
+  habitData[day] = { ...habitData[day] };
+  if (habitData[day][h.name]) delete habitData[day][h.name];
+  else habitData[day][h.name] = h.sticker || true;
+  if (!Object.keys(habitData[day]).length) delete habitData[day];
+  store.set("habits", habitData);
+  renderWellness();
 }
-
-function placeSticker(day, habit, sticker) {
-  habits.data[day] = { ...habits.data[day], [habit]: sticker };
-  if (!sticker) delete habits.data[day][habit];
-  store.set("habits", habits.data);
-  renderHabits();
+// Dias seguidos com o hábito feito, contando de hoje (ou de ontem, se hoje ainda não foi marcado).
+function streak(name) {
+  let d = today();
+  if (!isDone(d, name)) d = shiftDay(d, -1);
+  let n = 0;
+  while (isDone(d, name)) { n++; d = shiftDay(d, -1); }
+  return n;
 }
-
-function renderStickerSheet() {
-  const sheet = document.getElementById("sticker-sheet");
-  if (!sheet) return;
-  sheet.replaceChildren(
-    ...STICKERS.map((s) => {
-      const btn = el("button", { type: "button", className: "sticker", textContent: s, ariaLabel: "Sticker " + s, ariaPressed: String(habits.selected === s) });
-      btn.style.setProperty("--r", tilt(s, 10) + "deg");
-      btn.addEventListener("pointerdown", (e) => startStickerDrag(e, s));
-      btn.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectSticker(s); }
-      });
-      return btn;
-    })
-  );
-}
-
-function selectSticker(s) {
-  habits.selected = habits.selected === s ? null : s;
-  renderStickerSheet();
-  document.querySelector(".habits")?.classList.toggle("placing", !!habits.selected);
-}
-
-// Pointer-based drag so it works with mouse and touch alike.
-function startStickerDrag(e, sticker) {
-  e.preventDefault();
-  const start = { x: e.clientX, y: e.clientY };
-  let ghost = null;
-  let hover = null;
-  const cellAt = (x, y) => document.elementFromPoint(x, y)?.closest(".habit-cell");
-  const move = (ev) => {
-    if (!ghost && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) > 6) {
-      ghost = el("div", { className: "sticker-ghost", textContent: sticker });
-      document.body.append(ghost);
-    }
-    if (!ghost) return;
-    ghost.style.transform = `translate(${ev.clientX - 22}px, ${ev.clientY - 22}px) rotate(-8deg) scale(1.15)`;
-    const cell = cellAt(ev.clientX, ev.clientY);
-    if (cell !== hover) {
-      hover?.classList.remove("drop-hover");
-      cell?.classList.add("drop-hover");
-      hover = cell;
-    }
-  };
-  const up = (ev) => {
-    window.removeEventListener("pointermove", move);
-    window.removeEventListener("pointerup", up);
-    window.removeEventListener("pointercancel", up);
-    hover?.classList.remove("drop-hover");
-    if (ghost) {
-      ghost.remove();
-      const cell = ev.type === "pointerup" && cellAt(ev.clientX, ev.clientY);
-      if (cell) placeSticker(cell.dataset.day, cell.dataset.habit, sticker);
-    } else {
-      selectSticker(sticker);
-    }
-  };
-  window.addEventListener("pointermove", move);
-  window.addEventListener("pointerup", up);
-  window.addEventListener("pointercancel", up);
-}
+const rateOver = (name, days) => [...Array(days)].filter((_, i) => isDone(shiftDay(today(), -i), name)).length / days;
+const dayRate = (day) => (habitList.length ? habitList.filter((h) => isDone(day, h.name)).length / habitList.length : 0);
 
 function renderHabits() {
-  const head = document.getElementById("habits-head");
-  if (!head) return;
-  const start = weekStart(habits.offset);
-  const days = [...Array(7)].map((_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
-  const today = iso(new Date());
-  document.getElementById("habits-week").textContent =
-    habits.offset === 0 ? "esta semana" : `semana de ${start.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" })}`;
-  head.replaceChildren(
-    el("th", { textContent: "" }),
-    ...days.map((d) => el("th", { className: iso(d) === today ? "today" : "" },
-      el("span", { textContent: d.toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "") }),
-      el("small", { textContent: d.getDate() }))),
-    el("th", { textContent: "semana" })
+  const start = weekStart(well.offset);
+  const days = weekDays(start);
+  const t = today();
+  $("habits-week").textContent = weekLabel(well.offset, start);
+  $("habits-head").replaceChildren(
+    el("th", { textContent: "Hábito" }),
+    ...days.map((d) => el("th", { className: "day" + (iso(d) === t ? " today" : "") },
+      el("span", { textContent: d.toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "").slice(0, 3) }), el("small", { textContent: d.getDate() }))),
+    el("th", { className: "num", textContent: "Semana" }),
+    el("th", { className: "num", textContent: "30 dias" }),
+    el("th", { className: "num", textContent: "Sequência" }),
+    el("th", {})
   );
-  document.getElementById("habits-body").replaceChildren(
-    ...HABITS.map((habit) => {
+  $("habits-body").replaceChildren(
+    ...habitList.map((h, hi) => {
       let count = 0;
       const cells = days.map((d) => {
         const k = iso(d);
-        let s = habits.data[k]?.[habit.name];
-        if (s === true) s = habit.sticker;
-        if (s) count++;
-        const btn = el("button", {
-          type: "button",
-          className: "habit-cell" + (s ? " filled" : ""),
-          ariaLabel: `${habit.name}, ${fmtDate(d)}${s ? ": feito" : ""}`,
-        });
-        btn.dataset.day = k;
-        btn.dataset.habit = habit.name;
-        if (s) btn.append(el("span", { className: "placed", textContent: s, style: `--r:${tilt(k + habit.name, 14)}deg` }));
-        btn.addEventListener("click", () => {
-          if (habits.selected) placeSticker(k, habit.name, habits.selected);
-          else placeSticker(k, habit.name, s ? null : habit.sticker);
-        });
-        return el("td", { className: k === today ? "today" : "" }, btn);
+        const done = isDone(k, h.name);
+        if (done) count++;
+        const btn = el("button", { type: "button", className: "tick" + (done ? " on" : ""), ariaPressed: String(done), ariaLabel: `${h.name}, ${fmtDate(d)}`, textContent: done ? "✓" : "" });
+        btn.disabled = k > t;
+        btn.addEventListener("click", () => toggleHabit(k, h));
+        return el("td", { className: "day" + (k === t ? " today" : "") }, btn);
+      });
+      const r30 = rateOver(h.name, 30);
+      const st = streak(h.name);
+      const del = xBtn(`Remover hábito ${h.name}`, () => {
+        if (!confirm(`Tirar "${h.name}" da lista? O histórico fica salvo.`)) return;
+        habitList = habitList.filter((_, i) => i !== hi);
+        store.set("habit-list", habitList);
+        renderWellness();
       });
       return el("tr", {},
-        el("th", { scope: "row" }, el("span", { className: "row-sticker", textContent: habit.sticker, ariaHidden: "true" }), " " + habit.name),
+        el("th", { scope: "row" }, el("span", { className: "ico", textContent: h.sticker && h.sticker !== "✓" ? h.sticker : "▫️", ariaHidden: "true" }), h.name.charAt(0).toUpperCase() + h.name.slice(1)),
         ...cells,
-        el("td", { className: "count", textContent: `${count}/7` }));
+        el("td", { className: "num", textContent: `${count}/7` }),
+        el("td", { className: "num" }, el("div", { className: "progress thin" }, el("span", { style: `width:${r30 * 100}%` })), el("small", { textContent: pct(r30) })),
+        el("td", { className: "num", textContent: st ? `${st} ${st === 1 ? "dia" : "dias"}` : "—" }),
+        el("td", {}, del));
     })
   );
 }
+$("habits-prev").addEventListener("click", () => { well.offset--; renderHabits(); });
+$("habits-next").addEventListener("click", () => { well.offset++; renderHabits(); });
+$("habit-add").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const name = f.name.value.trim();
+  if (!name || habitList.some((h) => h.name === name)) return;
+  habitList.push({ name, sticker: f.sticker.value.trim() || "▫️" });
+  store.set("habit-list", habitList);
+  f.reset();
+  renderWellness();
+});
 
-document.getElementById("habits-prev")?.addEventListener("click", () => { habits.offset--; renderHabits(); });
-document.getElementById("habits-next")?.addEventListener("click", () => { habits.offset++; renderHabits(); });
+function renderHeatmap() {
+  const start = weekStart(-11);
+  const t = today();
+  const cols = [...Array(12)].map((_, w) => weekDays(new Date(start.getFullYear(), start.getMonth(), start.getDate() + w * 7)));
+  $("heatmap").replaceChildren(
+    el("div", { className: "hm-labels" }, ...["seg", "", "qua", "", "sex", "", "dom"].map((l) => el("span", { textContent: l }))),
+    ...cols.map((week) => el("div", { className: "hm-col" },
+      ...week.map((d) => {
+        const k = iso(d);
+        const r = k > t ? -1 : dayRate(k);
+        const lvl = r < 0 ? "future" : r === 0 ? "l0" : r < 0.34 ? "l1" : r < 0.67 ? "l2" : r < 1 ? "l3" : "l4";
+        return el("span", { className: "hm " + lvl, title: `${fmtDate(d)}: ${r < 0 ? "—" : pct(r)}` });
+      })))
+  );
+}
 
-/* ---------- food & calorie log (wellness) ---------- */
+/* ---------- alimentação ---------- */
 
 const MEALS = [
-  { key: "cafe", label: "café da manhã", emoji: "☕", color: "yellow" },
-  { key: "almoco", label: "almoço", emoji: "🥪", color: "pink" },
-  { key: "lanche", label: "lanche", emoji: "🍓", color: "mint" },
-  { key: "janta", label: "janta", emoji: "🍝", color: "blue" },
+  { key: "cafe", label: "Café da manhã", icon: "☕" },
+  { key: "almoco", label: "Almoço", icon: "🥗" },
+  { key: "lanche", label: "Lanche", icon: "🍎" },
+  { key: "janta", label: "Jantar", icon: "🍲" },
 ];
-const food = { data: store.get("food", null), day: iso(new Date()) };
-if (!food.data) {
-  // First run: start with the log Jade sent on 8 nov 2026.
-  food.data = {
-    "2026-11-08": {
-      cafe: [{ id: uid(), what: "café da manhã", kcal: 510 }],
-      almoco: [{ id: uid(), what: "sandwich + cappuccino", kcal: 650 }],
-      lanche: [{ id: uid(), what: "Red Bull", kcal: 110 }],
-    },
-  };
-  store.set("food", food.data);
-}
+const food = { data: store.get("food", {}), day: today() };
+let kcalGoal = store.get("kcal-goal", 2000);
 const kcal = (n) => `${Math.round(n).toLocaleString("pt-BR")} kcal`;
 const mealSum = (day, meal) => (food.data[day]?.[meal] || []).reduce((a, i) => a + (Number(i.kcal) || 0), 0);
 const daySum = (day) => MEALS.reduce((a, m) => a + mealSum(day, m.key), 0);
-const shiftDay = (key, n) => {
-  const d = parseIso(key);
-  return iso(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n));
-};
-
 function saveFood(day, meal, items) {
   food.data[day] = { ...food.data[day], [meal]: items };
   if (!items.length) delete food.data[day][meal];
   if (!Object.keys(food.data[day]).length) delete food.data[day];
   store.set("food", food.data);
-  renderFood();
+  renderWellness();
 }
 
 function renderFood() {
-  const board = document.getElementById("food-board");
-  if (!board) return;
   const day = food.day;
-  const offset = daysUntil(parseIso(day));
-  document.getElementById("food-day").textContent =
-    offset === 0 ? "hoje" : offset === -1 ? "ontem" : offset === 1 ? "amanhã" : fmtDate(parseIso(day));
-  document.getElementById("food-total").textContent = `total: ${kcal(daySum(day))}`;
+  const off = daysUntil(parseIso(day));
+  $("food-day").textContent = off === 0 ? "hoje" : off === -1 ? "ontem" : off === 1 ? "amanhã" : fmtDate(parseIso(day));
+  $("kcal-goal").value = kcalGoal || "";
+  const total = daySum(day);
+  const ratio = kcalGoal ? total / kcalGoal : 0;
+  const bar = $("food-progress");
+  bar.style.width = Math.min(100, ratio * 100) + "%";
+  bar.parentElement.className = "progress big " + (ratio > 1.1 ? "bad" : ratio >= 0.85 ? "good" : "");
+  $("food-total").textContent = kcalGoal
+    ? `${kcal(total)} de ${kcal(kcalGoal)} · ${total <= kcalGoal ? `faltam ${kcal(kcalGoal - total)}` : `passou ${kcal(total - kcalGoal)}`}`
+    : kcal(total);
 
-  board.replaceChildren(
+  $("food-board").replaceChildren(
     ...MEALS.map((m) => {
       const items = food.data[day]?.[m.key] || [];
-      const list = el("ul", { className: "food-items" },
-        ...items.map((it) => {
-          const del = el("button", { type: "button", className: "x", textContent: "×", ariaLabel: `Apagar ${it.what}` });
-          del.addEventListener("click", () => saveFood(day, m.key, items.filter((i) => i.id !== it.id)));
-          return el("li", {}, el("span", { className: "food-what", textContent: it.what }), el("span", { className: "food-kcal", textContent: Math.round(it.kcal) }), del);
-        })
-      );
-      if (!items.length) list.append(el("li", { className: "food-empty", textContent: "nada ainda…" }));
-      const form = el("form", { className: "food-form" },
-        el("input", { name: "what", type: "text", placeholder: "o que foi?", required: true, ariaLabel: `O que comeu no ${m.label}` }),
-        el("input", { name: "kcal", type: "number", min: "0", step: "1", placeholder: "kcal", required: true, ariaLabel: "Calorias" }),
-        el("button", { type: "submit", textContent: "+", ariaLabel: `Adicionar ao ${m.label}` })
-      );
+      const form = el("form", { className: "row-form tight" },
+        el("input", { name: "what", type: "text", placeholder: "O que foi?", required: true, ariaLabel: `O que comeu no ${m.label}` }),
+        el("input", { name: "kcal", type: "number", min: "0", step: "1", placeholder: "kcal", required: true, ariaLabel: "Calorias", className: "num-input" }),
+        el("button", { type: "submit", className: "btn", textContent: "+", ariaLabel: `Adicionar ao ${m.label}` }));
       form.addEventListener("submit", (e) => {
         e.preventDefault();
         const what = form.what.value.trim();
         const n = Number(form.kcal.value);
         if (!what || !(n >= 0)) return;
         saveFood(day, m.key, [...items, { id: uid(), what, kcal: n }]);
-        document.querySelector(`.food-meal.${m.key} input[name=what]`)?.focus();
+        document.querySelector(`.meal-${m.key} input[name=what]`)?.focus();
       });
-      const card = el("div", { className: `postit food-meal ${m.color} ${m.key}` },
-        el("div", { className: "food-head" },
-          el("span", { className: "food-label", textContent: `${m.emoji} ${m.label}` }),
-          el("span", { className: "food-sum", textContent: kcal(mealSum(day, m.key)) })),
-        list, form);
-      card.style.setProperty("--r", tilt(day + m.key, 2.5) + "deg");
-      return card;
+      return el("div", { className: "meal meal-" + m.key },
+        el("div", { className: "meal-head" }, el("span", {}, el("span", { className: "ico", textContent: m.icon, ariaHidden: "true" }), m.label), el("strong", { textContent: kcal(mealSum(day, m.key)) })),
+        el("ul", { className: "mini-list" }, ...(items.length
+          ? items.map((it) => el("li", {}, el("span", { textContent: it.what }), el("span", { className: "muted", textContent: Math.round(it.kcal) }),
+              xBtn(`Apagar ${it.what}`, () => saveFood(day, m.key, items.filter((i) => i.id !== it.id)))))
+          : [el("li", { className: "empty", textContent: "Sem registros" })])),
+        form);
     })
   );
 
-  // Week strip (seg → dom) for the week of the selected day.
-  const d = parseIso(day);
-  const monday = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
-  const days = [...Array(7)].map((_, i) => iso(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i)));
+  const monday = weekStart(0, parseIso(day));
+  const days = weekDays(monday).map(iso);
   const sums = days.map(daySum);
   const logged = sums.filter((s) => s > 0);
-  const total = logged.reduce((a, s) => a + s, 0);
-  const max = Math.max(...sums, 1);
-  const today = iso(new Date());
-  document.getElementById("food-week-title").textContent =
-    `semana de ${monday.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" })} · ${kcal(total)}` +
-    (logged.length ? ` · média ${kcal(total / logged.length)}/dia (${logged.length} dia${logged.length === 1 ? "" : "s"} logado${logged.length === 1 ? "" : "s"})` : "");
-  document.getElementById("food-week-days").replaceChildren(
-    ...days.map((k, i) => {
-      const btn = el("button", {
-        type: "button",
-        className: "food-wday" + (k === day ? " selected" : "") + (k === today ? " today" : ""),
-        ariaLabel: `${fmtDate(parseIso(k))}: ${kcal(sums[i])}`,
-      },
-        el("span", { className: "food-bar-wrap" }, el("span", { className: "food-bar", style: `height:${(sums[i] / max) * 100}%` })),
-        el("span", { className: "food-wnum", textContent: sums[i] ? Math.round(sums[i]) : "–" }),
-        el("span", { className: "food-wname", textContent: parseIso(k).toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "") })
-      );
-      btn.addEventListener("click", () => { food.day = k; renderFood(); });
-      return btn;
+  const sum = logged.reduce((a, s) => a + s, 0);
+  $("food-week-title").textContent = `Semana de ${monday.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" }).replace(".", "")}` +
+    (logged.length ? ` · média ${kcal(sum / logged.length)}/dia em ${logged.length} dia${logged.length === 1 ? "" : "s"} registrado${logged.length === 1 ? "" : "s"}` : " · nada registrado");
+  drawBars($("food-week-days"), days.map((k, i) => ({
+    key: k, value: sums[i], selected: k === day, label: parseIso(k).toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "").slice(0, 3),
+    text: sums[i] ? Math.round(sums[i]).toLocaleString("pt-BR") : "", tone: kcalGoal && sums[i] > kcalGoal * 1.1 ? "over" : "",
+    onClick: () => { food.day = k; renderFood(); },
+  })), { goal: kcalGoal, min: kcalGoal || 1 });
+}
+$("food-prev").addEventListener("click", () => { food.day = shiftDay(food.day, -1); renderFood(); });
+$("food-next").addEventListener("click", () => { food.day = shiftDay(food.day, 1); renderFood(); });
+$("kcal-goal").addEventListener("change", (e) => { kcalGoal = parseInt(e.target.value, 10) || 0; store.set("kcal-goal", kcalGoal); renderWellness(); });
+
+function wellStats() {
+  const days = weekDays(weekStart(0)).map(iso).filter((k) => k <= today());
+  const possible = days.length * habitList.length;
+  const done = days.reduce((a, k) => a + habitList.filter((h) => isDone(k, h.name)).length, 0);
+  const best = habitList.map((h) => ({ h, s: streak(h.name) })).sort((a, b) => b.s - a.s)[0];
+  const last7 = [...Array(7)].map((_, i) => daySum(shiftDay(today(), -i))).filter((v) => v > 0);
+  const avgKcal = last7.length ? last7.reduce((a, b) => a + b, 0) / last7.length : 0;
+  const r30 = [...Array(30)].reduce((a, _, i) => a + dayRate(shiftDay(today(), -i)), 0) / 30;
+  return { weekRate: possible ? done / possible : NaN, best, avgKcal, logged: last7.length, r30, todayKcal: daySum(today()) };
+}
+
+function renderWellness() {
+  const s = wellStats();
+  $("well-kpis").replaceChildren(
+    kpi("Hábitos esta semana", pct(s.weekRate), "dos dias decorridos da semana", !isFinite(s.weekRate) ? "" : s.weekRate >= 0.7 ? "good" : s.weekRate >= 0.4 ? "warn" : "bad"),
+    kpi("Consistência 30 dias", pct(s.r30), "média diária de hábitos feitos"),
+    kpi("Maior sequência", s.best && s.best.s ? `${s.best.s} dias` : "—", s.best && s.best.s ? s.best.h.name : "sem sequência ativa"),
+    kpi("Calorias hoje", kcal(s.todayKcal), kcalGoal ? `meta ${kcal(kcalGoal)}` : "sem meta"),
+    kpi("Média 7 dias", s.avgKcal ? kcal(s.avgKcal) : "—", `${s.logged}/7 dias registrados`, s.logged >= 5 ? "good" : s.logged >= 3 ? "warn" : ""),
+  );
+  $("note-bem-estar").textContent = s.best && s.best.s ? `→ ${s.best.h.name}: ${s.best.s} ${s.best.s === 1 ? "dia" : "dias"} seguidos` : "→ comece uma sequência hoje";
+  renderHabits();
+  renderHeatmap();
+  renderFood();
+  renderHome();
+}
+
+/* ---------- barras simples (horas, calorias) ---------- */
+
+function drawBars(box, items, { goal = 0, min = 1 } = {}) {
+  const max = Math.max(min, goal, ...items.map((i) => i.value)) * 1.08;
+  box.replaceChildren(
+    ...items.map((it) => {
+      const b = el("button", { type: "button", className: "bar-col" + (it.selected ? " selected" : "") + (it.key === today() ? " today" : "") + (it.tone ? " " + it.tone : ""), ariaLabel: `${it.label}: ${it.text || "0"}` },
+        el("span", { className: "bar-val", textContent: it.text }),
+        el("span", { className: "bar-track" },
+          goal ? el("i", { className: "goal-line", style: `bottom:${(goal / max) * 100}%` }) : null,
+          el("span", { className: "bar-fill", style: `height:${(it.value / max) * 100}%` })),
+        el("span", { className: "bar-lab", textContent: it.label }));
+      b.addEventListener("click", it.onClick);
+      return b;
     })
   );
 }
 
-document.getElementById("food-prev")?.addEventListener("click", () => { food.day = shiftDay(food.day, -1); renderFood(); });
-document.getElementById("food-next")?.addEventListener("click", () => { food.day = shiftDay(food.day, 1); renderFood(); });
+/* ======================================================================
+   VISÃO GERAL
+   ====================================================================== */
 
-/* ---------- exam countdown + study hours (UF classes) ---------- */
-
-document.querySelectorAll("[data-countdown]").forEach((box) => {
-  const key = "countdown:" + box.dataset.countdown;
-  const cfg = store.get(key, { name: box.dataset.name, date: box.dataset.date });
-  const name = box.querySelector(".cd-name");
-  const date = box.querySelector(".cd-date");
-  name.textContent = cfg.name;
-  date.value = cfg.date;
-  const save = () => store.set(key, cfg);
-  name.addEventListener("blur", () => { cfg.name = name.textContent.trim() || "exam"; save(); });
-  date.addEventListener("change", () => { if (date.value) { cfg.date = date.value; save(); tick(); } });
-  const digit = (n, label) => el("div", { className: "cd-unit" }, el("strong", { textContent: String(n).padStart(2, "0") }), el("span", { textContent: label }));
-  const tick = () => {
-    // Counts down to 9am on exam day.
-    const target = parseIso(cfg.date);
-    target.setHours(9);
-    const ms = target - new Date();
-    const days = daysUntil(parseIso(cfg.date));
-    box.classList.toggle("soon", days >= 0 && days <= 3);
-    box.classList.toggle("past", days < 0);
-    if (days < 0) {
-      box.querySelector(".cd-digits").replaceChildren();
-      box.querySelector(".cd-msg").textContent = "já foi! espero que tenha arrasado ✨";
-      return;
-    }
-    const left = Math.max(0, ms);
-    box.querySelector(".cd-digits").replaceChildren(
-      digit(Math.floor(left / DAY), "dias"),
-      digit(Math.floor((left % DAY) / 3600000), "horas"),
-      digit(Math.floor((left % 3600000) / 60000), "min")
-    );
-    box.querySelector(".cd-msg").textContent =
-      days === 0 ? "é hoje! respira e vai 💪" : days <= 3 ? "reta final, você consegue!" : "dá tempo de estudar com calma.";
-  };
-  tick();
-  setInterval(tick, 30000);
-});
-
-document.querySelectorAll("[data-study]").forEach((box) => {
-  const key = "study:" + box.dataset.study;
-  let log = store.get(key, {});
-  let offset = 0;
-  const form = box.querySelector(".study-form");
-  form.date.value = iso(new Date());
-  const render = () => {
-    const start = weekStart(offset);
-    const days = [...Array(7)].map((_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
-    const hours = days.map((d) => log[iso(d)] || 0);
-    const max = Math.max(4, ...hours);
-    const today = iso(new Date());
-    box.querySelector(".study-week").textContent =
-      offset === 0 ? "esta semana" : `semana de ${start.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" }).replace(".", "")}`;
-    box.querySelector(".study-bars").replaceChildren(
-      ...days.map((d, i) => {
-        const h = hours[i];
-        const k = iso(d);
-        const bar = el("button", { type: "button", className: "study-bar" + (k === today ? " today" : ""), ariaLabel: `${fmtDate(d)}: ${h} horas. Clique pra editar.` },
-          el("span", { className: "sb-val", textContent: h ? `${h}h` : "" }),
-          el("span", { className: "sb-track" }, el("span", { className: "sb-fill", style: `height:${(h / max) * 100}%` })),
-          el("span", { className: "sb-star", textContent: h >= 3 ? "⭐" : h >= 1 ? "✨" : "", ariaHidden: "true" }),
-          el("span", { className: "sb-day", textContent: d.toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "").slice(0, 3) }));
-        bar.addEventListener("click", () => {
-          form.date.value = k;
-          form.hours.value = h || "";
-          form.hours.focus();
-        });
-        return bar;
-      })
-    );
-    const week = hours.reduce((a, b) => a + b, 0);
-    const all = Object.values(log).reduce((a, b) => a + b, 0);
-    // Consecutive days with study, counting back from today (or yesterday if today isn't logged yet).
-    let streak = 0;
-    const d = startOfDay(new Date());
-    if (!(log[today] > 0)) d.setDate(d.getDate() - 1);
-    while (log[iso(d)] > 0) {
-      streak++;
-      d.setDate(d.getDate() - 1);
-    }
-    box.querySelector(".study-stats").replaceChildren(
-      el("span", { textContent: `semana: ${week}h` }),
-      el("span", { textContent: `total: ${all}h` }),
-      el("span", { textContent: `streak: ${streak} dia${streak === 1 ? "" : "s"} 🔥` })
-    );
-  };
-  form.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const h = parseFloat(form.hours.value) || 0;
-    if (h > 0) log[form.date.value] = h;
-    else delete log[form.date.value];
-    store.set(key, log);
-    form.hours.value = "";
-    render();
-  });
-  box.querySelector(".study-prev").addEventListener("click", () => { offset--; render(); });
-  box.querySelector(".study-next").addEventListener("click", () => { offset++; render(); });
-  render();
-});
-
-/* ---------- books (hobbies) ---------- */
-
-const BOOK_STATUS = ["quero ler", "lendo", "lido"];
-let books = store.get("books", []);
-
-function renderBooks() {
-  const list = document.getElementById("books-list");
-  if (!list) return;
-  const save = () => store.set("books", books);
-  list.replaceChildren(
-    ...books.map((b) => {
-      b.progress ??= b.status === "lido" ? 100 : 0;
-      const title = el("input", { value: b.title, className: "book-title", ariaLabel: "Título" });
-      const author = el("input", { value: b.author, className: "book-author", placeholder: "autor(a)", ariaLabel: "Autor ou autora" });
-      const status = el("select", { ariaLabel: "Status" }, ...BOOK_STATUS.map((s) => el("option", { value: s, textContent: s })));
-      status.value = b.status;
-      const range = el("input", { type: "range", min: "0", max: "100", step: "5", value: b.progress, ariaLabel: "Porcentagem lida" });
-      const pct = el("output", { className: "book-pct", textContent: b.progress + "%" });
-      const bar = el("span", { className: "book-bar" }, el("span", { style: `width:${b.progress}%` }));
-      const del = el("button", { type: "button", className: "x", textContent: "×", ariaLabel: "Remover livro" });
-      const li = el("li", { className: "book " + b.status.replace(" ", "-") },
-        el("span", { className: "book-sticker", textContent: b.progress >= 100 ? "📗" : "📚", ariaHidden: "true", style: `--r:${tilt(b.id, 10)}deg` }),
-        el("div", { className: "book-main" }, title, author),
-        el("div", { className: "book-progress" }, bar, range, pct),
-        status, del);
-      const setClass = () => { li.className = "book " + b.status.replace(" ", "-"); };
-      title.addEventListener("change", () => { b.title = title.value; save(); });
-      author.addEventListener("change", () => { b.author = author.value; save(); });
-      range.addEventListener("input", () => {
-        b.progress = parseInt(range.value, 10);
-        pct.textContent = b.progress + "%";
-        bar.firstChild.style.width = b.progress + "%";
-      });
-      range.addEventListener("change", () => {
-        // Keep the status in step with the slider.
-        if (b.progress >= 100) b.status = "lido";
-        else if (b.progress > 0) b.status = "lendo";
-        else if (b.status === "lido") b.status = "quero ler";
-        save();
-        renderBooks();
-      });
-      status.addEventListener("change", () => {
-        b.status = status.value;
-        if (b.status === "lido") b.progress = 100;
-        if (b.status === "quero ler") b.progress = 0;
-        save();
-        setClass();
-        renderBooks();
-      });
-      del.addEventListener("click", () => { books = books.filter((x) => x !== b); save(); renderBooks(); });
-      return li;
-    })
-  );
-  if (!books.length) list.append(el("li", { className: "empty", textContent: "nenhum livro ainda." }));
-}
-
-document.getElementById("books-form")?.addEventListener("submit", (e) => {
+let reminders = store.get("notes:reminders", []);
+const saveReminders = () => store.set("notes:reminders", reminders);
+$("reminder-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const f = e.target;
-  books.push({ id: uid(), title: f.title.value.trim(), author: f.author.value.trim(), status: "quero ler", progress: 0 });
-  store.set("books", books);
+  reminders.push({ id: uid(), text: f.text.value.trim(), date: f.date.value });
+  saveReminders();
   f.reset();
-  f.title.focus();
-  renderBooks();
+  renderHome();
 });
 
-/* ---------- art check-ins (hobbies) ---------- */
+function renderHome() {
+  if (!$("home-kpis")) return;
+  const w = workStats();
+  const ws = wellStats();
+  const m = monthTotals(monthKey(0));
+  const net = m.net;
+  const rateSave = m.income > 0 ? (m.income - m.out) / m.income : NaN;
+  const pays = PAYDAYS.map((p) => ({ p, d: nextPayday(p) })).sort((a, b) => a.d - b.d)[0];
+  const show0 = (usd) => (usd < 0 ? "−" : "") + money(Math.abs(fin.base === "BRL" ? usd * rate() : usd), fin.base);
 
-const ART_KINDS = [
-  { id: "dança", sticker: "💃" },
-  { id: "arte visual", sticker: "🎨" },
-  { id: "escrita", sticker: "✍️" },
-];
-let art = store.get("art", []);
-let artOffset = 0;
-
-function renderArt() {
-  const list = document.getElementById("art-list");
-  if (!list) return;
-  const save = () => store.set("art", art);
-  const form = document.getElementById("art-form");
-  if (!form.date.value) form.date.value = iso(new Date());
-  const now = new Date();
-  const m = new Date(now.getFullYear(), now.getMonth() + artOffset, 1);
-  const monthKey = `${m.getFullYear()}-${pad(m.getMonth() + 1)}`;
-  document.getElementById("art-month").textContent = monthLabel(monthKey);
-  document.getElementById("art-counts").replaceChildren(
-    ...ART_KINDS.map((k) => {
-      const all = art.filter((a) => a.kind === k.id);
-      const month = all.filter((a) => a.date.startsWith(monthKey)).length;
-      return el("div", { className: "art-count" },
-        el("span", { className: "art-count-sticker", textContent: k.sticker, ariaHidden: "true" }),
-        el("strong", { textContent: month }),
-        el("span", { textContent: `${k.id} ${artOffset === 0 ? "este mês" : "no mês"}` }),
-        el("small", { textContent: `${all.length} no total` }));
-    })
+  $("visao-sub").textContent = `Resumo de ${monthLabel(monthKey(0))}: trabalho, dinheiro e bem-estar num lugar só.`;
+  const link = (href, node) => { const a = el("a", { href, className: "kpi-link" }); a.append(node); return a; };
+  $("home-kpis").replaceChildren(
+    link("#trabalho", kpi("Tarefas abertas", w.open.length, w.late.length ? `${w.late.length} atrasada${w.late.length === 1 ? "" : "s"}` : "nenhuma atrasada", w.late.length ? "bad" : "good")),
+    link("#financas", kpi("Saldo do mês", show0(net), `poupança ${pct(rateSave)}`, net >= 0 ? "good" : "bad")),
+    link("#financas", kpi("Próximo recebimento", pays ? shortDate(iso(pays.d)) : "—", pays ? `${pays.p.label} · ${whenText(daysUntil(pays.d))}` : "")),
+    link("#bem-estar", kpi("Hábitos na semana", pct(ws.weekRate), `consistência 30d ${pct(ws.r30)}`, !isFinite(ws.weekRate) ? "" : ws.weekRate >= 0.7 ? "good" : ws.weekRate >= 0.4 ? "warn" : "bad")),
+    link("#bem-estar", kpi("Calorias hoje", kcal(ws.todayKcal), kcalGoal ? `meta ${kcal(kcalGoal)}` : "")),
   );
-  const sorted = art.filter((a) => a.date.startsWith(monthKey)).sort((a, b) => b.date.localeCompare(a.date));
-  list.replaceChildren(
-    ...sorted.map((a) => {
-      const kind = ART_KINDS.find((k) => k.id === a.kind) || ART_KINDS[0];
-      const date = el("input", { type: "date", value: a.date, ariaLabel: "Data" });
-      date.addEventListener("change", () => { if (date.value) { a.date = date.value; save(); renderArt(); } });
-      const note = el("input", { value: a.note || "", placeholder: "nota", className: "art-note", ariaLabel: "Nota" });
-      note.addEventListener("change", () => { a.note = note.value; save(); });
-      const del = el("button", { type: "button", className: "x", textContent: "×", ariaLabel: "Remover check-in" });
-      del.addEventListener("click", () => { art = art.filter((x) => x !== a); save(); renderArt(); });
-      return el("li", { className: "art-item" },
-        el("span", { className: "art-sticker", textContent: kind.sticker, ariaHidden: "true", style: `--r:${tilt(a.id, 12)}deg` }),
-        el("span", { className: "art-kind", textContent: kind.id }),
-        date, note, del);
-    })
-  );
-  if (!sorted.length) list.append(el("li", { className: "empty", textContent: "nenhum check-in neste mês." }));
-}
 
-document.getElementById("art-prev")?.addEventListener("click", () => { artOffset--; renderArt(); });
-document.getElementById("art-next")?.addEventListener("click", () => { artOffset++; renderArt(); });
-
-document.getElementById("art-form")?.addEventListener("submit", (e) => {
-  e.preventDefault();
-  const f = e.target;
-  art.push({ id: uid(), kind: f.kind.value, date: f.date.value, note: f.note.value.trim() });
-  store.set("art", art);
-  f.note.value = "";
-  renderArt();
-});
-
-/* ---------- post-it boards (jobs + scholarships) ---------- */
-
-const BOARDS = {
-  jobs: {
-    placeholders: ["empresa", "vaga", "nota"],
-    columns: [
-      { id: "applied", label: "applications enviadas" },
-      { id: "active", label: "processos ativos" },
-      { id: "interview", label: "entrevistas" },
-      { id: "closed", label: "encerrados" },
-    ],
-  },
-  scholarships: {
-    placeholders: ["bolsa", "valor", "nota"],
-    columns: [
-      { id: "applying", label: "applying" },
-      { id: "applied", label: "applied" },
-      { id: "won", label: "won ★" },
-    ],
-  },
-};
-
-// The first job board saved cards as {company, role}; map them to the shared shape once.
-if (!store.get("board:jobs", null)) {
-  store.set("board:jobs", store.get("jobs", []).map((j) => ({ id: j.id, col: j.col, title: j.company, sub: j.role, note: j.note, color: j.color })));
-}
-
-function setupBoard(boardEl) {
-  const name = boardEl.dataset.board;
-  const cfg = BOARDS[name];
-  const form = document.querySelector(`[data-board-form="${name}"]`);
-  let cards = store.get("board:" + name, []);
-  const save = () => store.set("board:" + name, cards);
-  const render = () => {
-    boardEl.replaceChildren(
-      ...cfg.columns.map((col, ci) => {
-        const colCards = cards.filter((c) => c.col === col.id).map((c) => {
-          const field = (key, cls, placeholder) => {
-            const node = el("div", { className: cls, contentEditable: "true", textContent: c[key] || "" });
-            node.dataset.placeholder = placeholder;
-            node.addEventListener("blur", () => { c[key] = node.textContent.trim(); save(); });
-            return node;
-          };
-          const move = (dir) => {
-            const btn = el("button", { type: "button", textContent: dir < 0 ? "←" : "→", ariaLabel: dir < 0 ? "Mover pra trás" : "Mover pra frente" });
-            btn.disabled = ci + dir < 0 || ci + dir >= cfg.columns.length;
-            btn.addEventListener("click", () => { c.col = cfg.columns[ci + dir].id; save(); render(); });
-            return btn;
-          };
-          const del = el("button", { type: "button", className: "x", textContent: "×", ariaLabel: "Remover post-it" });
-          del.addEventListener("click", () => { cards = cards.filter((x) => x !== c); save(); render(); });
-          return el("article", { className: `postit ${c.color}`, style: `--r:${tilt(c.id, 2.5)}deg` },
-            col.id === "won" ? el("span", { className: "won-star", textContent: "🏆", ariaHidden: "true" }) : "",
-            field("title", "postit-company", cfg.placeholders[0]),
-            field("sub", "postit-role", cfg.placeholders[1]),
-            field("note", "postit-note", cfg.placeholders[2]),
-            el("div", { className: "postit-actions" }, move(-1), del, move(1)));
-        });
-        return el("section", { className: "jobs-col col-" + col.id },
-          el("h3", {}, col.label, el("span", { className: "count", textContent: colCards.length })),
-          ...colCards);
-      })
-    );
-  };
-  form?.addEventListener("submit", (e) => {
-    e.preventDefault();
-    cards.push({
-      id: uid(), col: cfg.columns[0].id,
-      title: form.title.value.trim(), sub: form.sub.value.trim(), note: form.note.value.trim(),
-      color: POSTIT_COLORS[cards.length % POSTIT_COLORS.length],
-    });
-    save();
-    form.reset();
-    form.title.focus();
-    render();
+  // Agenda unificada: o que vence nos próximos 14 dias (e o que já passou e ficou pendente).
+  const t = today(), limit = shiftDay(t, 14);
+  const items = [];
+  tasks.filter((x) => x.status !== "done" && x.due && x.due <= limit).forEach((x) => items.push({ date: x.due, area: "Trabalho", key: "work", text: x.text, href: "#trabalho" }));
+  deadlines.filter((x) => x.date && x.date >= shiftDay(t, -3) && x.date <= limit).forEach((x) => items.push({ date: x.date, area: "Prazo", key: "deadline", text: x.text, href: "#trabalho" }));
+  reminders.filter((x) => x.date && x.date <= limit).forEach((x) => items.push({ date: x.date, area: "Lembrete", key: "reminder", text: x.text, href: "#visao" }));
+  const month = t.slice(0, 7);
+  bills.filter((b) => b.day && !tx.some((x) => x.bill === b.id && x.date.startsWith(month))).forEach((b) => {
+    const date = `${month}-${pad(b.day)}`;
+    if (date <= limit) items.push({ date, area: "Conta", key: "bill", text: `${b.name}${b.amount ? " · " + money(b.amount, "USD") : ""}`, href: "#financas" });
   });
-  render();
-}
-document.querySelectorAll("[data-board]").forEach(setupBoard);
+  PAYDAYS.forEach((p) => { const d = iso(nextPayday(p)); if (d <= limit) items.push({ date: d, area: "Recebimento", key: "pay", text: p.label, href: "#financas" }); });
+  items.sort((a, b) => a.date.localeCompare(b.date));
+  $("home-agenda").replaceChildren(
+    ...items.map((it) => {
+      const d = daysUntil(parseIso(it.date));
+      return el("li", { className: d < 0 ? "late" : d === 0 ? "now" : "" },
+        el("span", { className: "ag-date" }, el("strong", { textContent: shortDate(it.date) }), el("small", { textContent: whenText(d) })),
+        el("span", { className: "ag-dot a-" + it.key, ariaHidden: "true" }),
+        el("a", { href: it.href, className: "ag-text", textContent: it.text }),
+        el("span", { className: "ag-area", textContent: it.area }));
+    })
+  );
+  if (!items.length) $("home-agenda").append(el("li", { className: "empty", textContent: "Nada previsto para os próximos 14 dias." }));
 
-renderQuote();
-renderPaydays();
+  $("home-habits").replaceChildren(
+    ...habitList.map((h) => {
+      const cb = el("input", { type: "checkbox", checked: isDone(t, h.name) });
+      cb.addEventListener("change", () => toggleHabit(t, h));
+      return el("li", {}, el("label", { className: "check" }, cb, el("span", { className: "ico", textContent: h.sticker && h.sticker !== "✓" ? h.sticker : "▫️", ariaHidden: "true" }), h.name.charAt(0).toUpperCase() + h.name.slice(1)));
+    })
+  );
+
+  const doneToday = habitList.filter((h) => isDone(t, h.name)).length;
+  const dueSoon = items.filter((it) => daysUntil(parseIso(it.date)) <= 0).length;
+  $("note-visao").textContent = `→ hoje: ${dueSoon} ${dueSoon === 1 ? "item vencendo" : "itens vencendo"} · ${doneToday}/${habitList.length} hábitos`;
+  renderDatedList($("reminders"), reminders, saveReminders, renderHome);
+}
+
+/* ======================================================================
+   NAVEGAÇÃO
+   ====================================================================== */
+
+// Endereços antigos (#finance, #wellness, #enpower) continuam funcionando.
+const ALIASES = { home: "visao", finance: "financas", wellness: "bem-estar", enpower: "trabalho" };
+function route() {
+  let page = location.hash.slice(1) || "visao";
+  page = ALIASES[page] || page;
+  if (!document.querySelector(`.page[data-page="${page}"]`)) page = "visao";
+  document.querySelectorAll(".page").forEach((p) => (p.hidden = p.dataset.page !== page));
+  document.querySelectorAll(".nav a").forEach((a) => a.toggleAttribute("aria-current", a.dataset.page === page));
+  window.scrollTo(0, 0);
+}
+window.addEventListener("hashchange", route);
+
+renderHeader();
+renderWork();
+renderWellness();
 renderFinance();
-renderStickerSheet();
-renderHabits();
-renderFood();
-renderBooks();
-renderArt();
-renderNotebooks();
-window.addEventListener("hashchange", renderNotebooks);
+route();
 loadFx();
