@@ -429,11 +429,11 @@ if (!tx) {
   store.set("tx", tx);
 }
 const DEFAULT_ACCOUNTS = [
-  { id: "acc1", name: "savings R$", type: "savings", cur: "BRL", base: 240.79 },
-  { id: "acc2", name: "savings US$", type: "savings", cur: "USD", base: 110.96 },
-  { id: "acc3", name: "investimento 1", type: "invest", cur: "BRL", base: 2003.33 },
-  { id: "acc4", name: "investimento 2", type: "invest", cur: "BRL", base: 2440.04 },
-  { id: "acc5", name: "investimento 3", type: "invest", cur: "BRL", base: 502.13 },
+  { id: "acc1", name: "savings R$", type: "savings", cur: "BRL", base: 0 },
+  { id: "acc2", name: "savings US$", type: "savings", cur: "USD", base: 0 },
+  { id: "acc3", name: "investimento 1", type: "invest", cur: "BRL", base: 0 },
+  { id: "acc4", name: "investimento 2", type: "invest", cur: "BRL", base: 0 },
+  { id: "acc5", name: "investimento 3", type: "invest", cur: "BRL", base: 0 },
 ];
 let accounts = store.get("accounts", DEFAULT_ACCOUNTS);
 if (accounts.some((a) => !a.type)) {
@@ -458,9 +458,8 @@ accounts.forEach((a) => {
 });
 const isReserve = (a) => a.goal === "reserva";
 let bills = store.get("bills", [
-  { id: "rent", name: "rent", amount: 750, day: 1 },
+  { id: "rent", name: "rent", amount: null, day: 1 },
   { id: "utilities", name: "utilities", amount: null, day: 15 },
-  { id: "studyedge", name: "StudyEdge", amount: 50, day: null, auto: true, since: "2026-11" },
 ]);
 let yields = store.get("yields", []);
 let rollover = store.get("rollover", {});
