@@ -1410,51 +1410,25 @@ function renderHome() {
     link("#bem-estar", kpi("Calorias hoje", kcal(ws.todayKcal), kcalGoal ? `meta ${kcal(kcalGoal)}` : "")),
   );
 
-  // Agenda unificada: o que vence nos próximos 14 dias (e o que já passou e ficou pendente).
-  const t = today(), limit = shiftDay(t, 14);
-  const items = [];
-  tasks.filter((x) => x.status !== "done" && x.due && x.due <= limit).forEach((x) => items.push({ id: "task-" + x.id, date: x.due, area: "Trabalho", key: "work", text: x.text, href: "#trabalho", done: () => { x.status = "done"; saveTasks(); renderWork(); } }));
-  deadlines.filter((x) => !x.done && x.date && x.date >= shiftDay(t, -3) && x.date <= limit).forEach((x) => items.push({ date: x.date, area: "Prazo", key: "deadline", text: x.text, href: "#trabalho", done: () => { x.done = true; saveDeadlines(); renderWork(); } }));
-  reminders.filter((x) => !x.done && (!x.date || x.date <= limit)).forEach((x) => items.push({ date: x.date || "", area: "Lembrete", key: "reminder", text: x.text, item: x }));
-  const month = t.slice(0, 7);
-  bills.filter((b) => b.day && !tx.some((x) => x.bill === b.id && x.date.startsWith(month))).forEach((b) => {
-    const date = `${month}-${pad(b.day)}`;
-    if (date <= limit) items.push({ id: `bill-${b.id}-${month}`, date, area: "Conta", key: "bill", text: `${b.name}${b.amount ? " · " + money(b.amount, b.cur || "USD") : ""}`, href: "#financas" });
-  });
-  accounts.filter((a) => a.liquidity === "vencimento" && a.maturity && a.maturity >= t && a.maturity <= limit)
-    .forEach((a) => items.push({ id: `mat-${a.id}-${a.maturity}`, date: a.maturity, area: "Vencimento", key: "deadline", text: `${a.name} vence`, href: "#financas" }));
-  PAYDAYS.forEach((p) => { const d = iso(nextPayday(p)); if (d <= limit) items.push({ id: `pay-${p.id}-${d}`, date: d, area: "Recebimento", key: "pay", text: p.label, href: "#financas" }); });
-  // Itens automáticos (contas, recebimentos…) podem ser marcados como vistos.
-  const seen = store.get("agenda-seen", {});
-  const visible = items.filter((it) => !it.id || !seen[it.id]);
-  visible.sort((a, b) => (a.date || "9999").localeCompare(b.date || "9999"));
+  const t = today();
+  // Card de lembretes: só o que você escreveu, todos editáveis.
+  const visible = reminders.filter((x) => !x.done).sort((a, b) => (a.date || "9999").localeCompare(b.date || "9999"));
   $("home-agenda").replaceChildren(
-    ...visible.map((it) => {
-      const d = it.date ? daysUntil(parseIso(it.date)) : null;
-      const cb = el("input", { type: "checkbox", ariaLabel: `Marcar "${it.text}" como resolvido`, title: "Resolvido" });
-      cb.addEventListener("change", () => {
-        if (it.item) { it.item.done = true; saveReminders(); }
-        else if (it.done) it.done();
-        if (it.id) { seen[it.id] = true; store.set("agenda-seen", seen); }
-        renderHome();
-      });
-      let text;
-      if (it.item) {
-        text = el("input", { className: "plain ag-text", value: it.text, ariaLabel: "Texto do lembrete" });
-        text.addEventListener("change", () => { it.item.text = text.value.trim() || it.item.text; saveReminders(); });
-      } else text = el("span", { className: "ag-text", textContent: it.text });
-      let when;
-      if (it.item) {
-        const date = el("input", { type: "date", className: "mini-date", value: it.item.date || "", ariaLabel: "Data do lembrete" });
-        date.addEventListener("change", () => { it.item.date = date.value; saveReminders(); renderHome(); });
-        when = el("span", { className: "ag-area" }, date, xBtn("Apagar lembrete", () => { reminders.splice(reminders.indexOf(it.item), 1); saveReminders(); renderHome(); }));
-      } else when = el("a", { href: it.href, className: "ag-area ag-go", textContent: it.area + " →" });
+    ...visible.map((r) => {
+      const d = r.date ? daysUntil(parseIso(r.date)) : null;
+      const cb = el("input", { type: "checkbox", ariaLabel: `Marcar "${r.text}" como feito`, title: "Feito" });
+      cb.addEventListener("change", () => { r.done = true; saveReminders(); renderHome(); });
+      const text = el("input", { className: "plain ag-text", value: r.text, ariaLabel: "Texto do lembrete" });
+      text.addEventListener("change", () => { r.text = text.value.trim() || r.text; saveReminders(); });
+      const date = el("input", { type: "date", className: "mini-date", value: r.date || "", ariaLabel: "Data do lembrete" });
+      date.addEventListener("change", () => { r.date = date.value; saveReminders(); renderHome(); });
       return el("li", { className: d == null ? "" : d < 0 ? "late" : d === 0 ? "now" : "" },
-        el("span", { className: "ag-date" }, el("strong", { textContent: it.date ? shortDate(it.date) : "sem data" }), el("small", { textContent: d == null ? "" : whenText(d) })),
-        cb, text, when);
+        el("span", { className: "ag-date" }, el("strong", { textContent: r.date ? shortDate(r.date) : "sem data" }), el("small", { textContent: d == null ? "" : whenText(d) })),
+        cb, text,
+        el("span", { className: "ag-area" }, date, xBtn("Apagar lembrete", () => { reminders.splice(reminders.indexOf(r), 1); saveReminders(); renderHome(); })));
     })
   );
-  if (!visible.length) $("home-agenda").append(el("li", { className: "empty", textContent: "Nada pendente. Escreva um lembrete acima." }));
+  if (!visible.length) $("home-agenda").append(el("li", { className: "empty", textContent: "Nenhum lembrete. Escreva um acima." }));
 
   $("home-habits").replaceChildren(
     ...habitList.map((h) => {
