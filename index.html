@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Jade's World</title>
     <meta name="description" content="Trabalho, vida financeira e bem-estar da Jade, num lugar só." />
-    <link rel="stylesheet" href="style.css?v=44" />
+    <link rel="stylesheet" href="style.css?v=46" />
   </head>
   <body>
     <div class="app">
@@ -214,7 +214,8 @@
                 <ul class="bills" id="bills-list"></ul>
                 <form class="row-form" id="bills-form">
                   <input name="name" type="text" placeholder="Nova conta fixa" required aria-label="Nome da conta" />
-                  <input name="amount" type="number" inputmode="decimal" min="0" step="0.01" placeholder="US$" aria-label="Valor" />
+                  <select name="cur" aria-label="Moeda"><option value="USD">US$</option><option value="BRL">R$</option></select>
+                  <input name="amount" type="number" inputmode="decimal" min="0" step="0.01" placeholder="valor" aria-label="Valor" />
                   <input name="day" type="number" min="1" max="31" placeholder="dia" aria-label="Dia do vencimento" />
                   <button type="submit" class="btn">Adicionar</button>
                 </form>
@@ -245,10 +246,28 @@
 
             <article class="card">
               <header class="card-head"><h2><span class="ico" aria-hidden="true">🏦</span>Reservas &amp; investimentos</h2><span class="hint" id="savings-total"></span></header>
-              <table class="table accounts">
-                <thead><tr><th>Conta</th><th>Tipo</th><th class="num">Saldo</th><th class="num">≈ outra moeda</th><th class="num">Rendeu no mês</th><th><span class="sr-only">Ações</span></th></tr></thead>
-                <tbody id="accounts-body"></tbody>
-              </table>
+              <div class="table-scroll">
+                <table class="table accounts">
+                  <thead><tr><th>Conta / aplicação</th><th>Tipo</th><th>Liquidez</th><th>Moeda</th><th class="num">Saldo</th><th class="num">Rendeu no mês</th><th><span class="sr-only">Ações</span></th></tr></thead>
+                  <tbody id="accounts-body"></tbody>
+                </table>
+              </div>
+              <form class="row-form add-acc" id="account-form">
+                <input name="name" type="text" placeholder="Nova conta ou aplicação (ex.: CDB C6)" required aria-label="Nome" />
+                <input name="inst" type="text" placeholder="Instituição" aria-label="Instituição" class="short" />
+                <select name="kind" aria-label="Tipo de aplicação"></select>
+                <select name="goal" aria-label="Objetivo"></select>
+                <select name="cur" aria-label="Moeda"><option value="BRL">R$</option><option value="USD">US$</option></select>
+                <input name="base" type="number" inputmode="decimal" step="0.01" placeholder="Saldo atual" aria-label="Saldo atual" />
+                <button type="submit" class="btn btn-primary">Adicionar</button>
+              </form>
+              <p class="foot">Atualize uma vez por mês: registre o que colocou ou tirou em "Aporte / resgate" e, em "Atualizar saldo", digite o saldo que o app do banco mostra. O site calcula quanto rendeu.</p>
+            </article>
+
+            <article class="card">
+              <header class="card-head"><h2><span class="ico" aria-hidden="true">🏛️</span>Patrimônio mês a mês</h2><span class="hint">reserva de emergência + demais objetivos, nos últimos 12 meses</span></header>
+              <svg id="worth-chart" class="chart" viewBox="0 0 720 200" role="img" aria-label="Patrimônio ao fim de cada mês"></svg>
+              <p class="foot" id="worth-note"></p>
             </article>
 
               <article class="card">
@@ -348,6 +367,6 @@
       </main>
     </div>
 
-    <script src="app.js?v=44"></script>
+    <script src="app.js?v=46"></script>
   </body>
 </html>

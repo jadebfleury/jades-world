@@ -443,6 +443,20 @@ if (accounts.some((a) => !a.type)) {
   });
   store.set("accounts", accounts);
 }
+// Cada conta/aplicação tem um objetivo (as camadas da vida financeira), um tipo e a liquidez.
+const GOALS = [
+  { id: "reserva", label: "Reserva de emergência", hint: "liquidez diária, para imprevistos" },
+  { id: "curto", label: "Curto prazo", hint: "até 1 ano" },
+  { id: "medio", label: "Médio prazo", hint: "1 a 5 anos" },
+  { id: "longo", label: "Longo prazo", hint: "mais de 5 anos" },
+];
+const INVEST_KINDS = ["Conta / saldo", "Poupança", "CDB", "LCI / LCA", "Tesouro Direto", "Fundo", "Ações / ETFs", "Previdência", "Cripto", "Outro"];
+accounts.forEach((a) => {
+  if (!a.goal) a.goal = a.type === "savings" ? "reserva" : "longo";
+  if (!a.kind) a.kind = a.type === "savings" ? "Conta / saldo" : "Outro";
+  if (!a.liquidity) a.liquidity = "diaria";
+});
+const isReserve = (a) => a.goal === "reserva";
 let bills = store.get("bills", [
   { id: "rent", name: "rent", amount: 750, day: 1 },
   { id: "utilities", name: "utilities", amount: null, day: 15 },
@@ -450,8 +464,19 @@ let bills = store.get("bills", [
 ]);
 let yields = store.get("yields", []);
 let rollover = store.get("rollover", {});
-let budgets = store.get("budgets", {}); // { bucketId: limite mensal em US$ }
+// Limite mensal por categoria, cada um na sua moeda: { bucketId: { amount, cur } }.
+let budgets = store.get("budgets", {});
+for (const k in budgets) if (typeof budgets[k] === "number") budgets[k] = { amount: budgets[k], cur: "USD" };
+const budgetUSD = (b) => (b && b.amount > 0 ? toUSD(b.amount, b.cur) : 0);
 const paydayAmounts = store.get("payday-amounts", {});
+const paydayCur = store.get("payday-cur", {});
+// Seletor US$ / R$ usado em cada item (contas fixas, recebimentos, limites, contas).
+function curSelect(value, onChange, label = "Moeda") {
+  const sel = el("select", { className: "mini-select cur-select", ariaLabel: label }, el("option", { value: "USD", textContent: "US$" }), el("option", { value: "BRL", textContent: "R$" }));
+  sel.value = value || "USD";
+  sel.addEventListener("change", () => onChange(sel.value));
+  return sel;
+}
 const saveFinance = () => {
   store.set("tx", tx);
   store.set("accounts", accounts);
@@ -511,7 +536,7 @@ function applyAutopay() {
     for (let m = bill.since || now; m <= now; m = shiftMonth(m, 1)) {
       if ((bill.skip || []).includes(m)) continue;
       if (tx.some((t) => t.bill === bill.id && t.date.startsWith(m))) continue;
-      tx.push({ id: uid(), date: billDate(bill, m), desc: bill.name, kind: "out", cat: "fixed", amount: bill.amount, cur: "USD", bill: bill.id });
+      tx.push({ id: uid(), date: billDate(bill, m), desc: bill.name, kind: "out", cat: "fixed", amount: bill.amount, cur: bill.cur || "USD", bill: bill.id });
       changed = true;
     }
   });
@@ -523,7 +548,17 @@ function accountBalance(acc) {
   const earned = yields.filter((y) => y.acc === acc.id).reduce((a, y) => a + y.amount, 0);
   return { deposits, earned, balance: (acc.base || 0) + deposits + earned };
 }
-const totalUSD = (type) => accounts.filter((a) => !type || a.type === type).reduce((a, acc) => a + toCur(accountBalance(acc).balance, acc.cur, "USD"), 0);
+const sumAccUSD = (list) => list.reduce((a, acc) => a + toCur(accountBalance(acc).balance, acc.cur, "USD"), 0);
+const totalUSD = () => sumAccUSD(accounts);
+const reserveUSD = () => sumAccUSD(accounts.filter(isReserve));
+// Saldo de uma conta ao fim de um dia (o saldo base conta desde o início).
+function accountBalanceAt(acc, endIso) {
+  const dep = tx.filter((t) => t.kind === "savings" && t.cat === acc.id && t.date <= endIso).reduce((a, t) => a + toCur(t.amount, t.cur, acc.cur), 0);
+  const earned = yields.filter((y) => y.acc === acc.id && y.date <= endIso).reduce((a, y) => a + y.amount, 0);
+  // Contas criadas aqui só entram no patrimônio a partir do mês em que foram cadastradas.
+  const base = !acc.since || acc.since.slice(0, 7) <= endIso.slice(0, 7) ? acc.base || 0 : 0;
+  return base + dep + earned;
+}
 
 // Gasto médio mensal dos últimos 3 meses fechados que têm saídas (base da reserva de emergência).
 function avgMonthlySpend() {
@@ -557,7 +592,9 @@ function nextPayday(p) {
 function renderPaydays() {
   const t0 = startOfDay(new Date());
   const receiveForm = (p, date, label) => {
-    const amount = el("input", { type: "number", step: "0.01", min: "0", placeholder: "US$", value: paydayAmounts[p.id] ?? "", ariaLabel: "Valor recebido" });
+    const cur = paydayCur[p.id] || "USD";
+    const amount = el("input", { type: "number", step: "0.01", min: "0", placeholder: "valor", value: paydayAmounts[p.id] ?? "", ariaLabel: "Valor recebido" });
+    const sel = curSelect(cur, (v) => { paydayCur[p.id] = v; store.set("payday-cur", paydayCur); }, "Moeda do recebimento");
     const btn = el("button", { type: "button", className: "btn", textContent: label });
     btn.addEventListener("click", () => {
       const n = parseFloat(amount.value);
@@ -565,11 +602,11 @@ function renderPaydays() {
       paydayAmounts[p.id] = n;
       store.set("payday-amounts", paydayAmounts);
       const payDate = iso(date);
-      tx.push({ id: uid(), date: payDate <= today() ? payDate : today(), desc: "payday · " + p.label, kind: "in", cat: "", amount: n, cur: "USD", payday: p.id, payDate });
+      tx.push({ id: uid(), date: payDate <= today() ? payDate : today(), desc: "payday · " + p.label, kind: "in", cat: "", amount: n, cur: sel.value, payday: p.id, payDate });
       saveFinance();
       renderFinance();
     });
-    return el("div", { className: "inline" }, amount, btn);
+    return el("div", { className: "inline" }, sel, amount, btn);
   };
   $("paydays").replaceChildren(
     ...PAYDAYS.map((p) => {
@@ -583,7 +620,7 @@ function renderPaydays() {
           el("span", { className: "chip " + (d <= 3 ? "good" : ""), textContent: `${fmtDate(date)} · ${whenText(d)}` })));
       if (got) {
         li.append(el("div", { className: "row-sub" },
-          el("span", { className: "chip good", textContent: `recebido ${money(got.amount, "USD")} em ${shortDate(got.payDate)}` }),
+          el("span", { className: "chip good", textContent: `recebido ${money(got.amount, got.cur || "USD")} em ${shortDate(got.payDate)}` }),
           xBtn("Desfazer recebido", () => { tx = tx.filter((t) => t !== got); saveFinance(); renderFinance(); })));
       } else {
         li.append(el("div", { className: "row-sub" }, receiveForm(p, date, "Marcar recebido")));
@@ -624,7 +661,7 @@ function renderFinKpis() {
   const carry = carryIn(month);
   const end = rolled ? carry + t.left : t.net;
   const rateSave = t.income > 0 ? (t.income - t.out) / t.income : NaN;
-  const liquid = totalUSD("savings");
+  const liquid = reserveUSD();
   const worth = totalUSD();
   const spend = avgMonthlySpend();
   const runway = spend > 0 ? liquid / spend : NaN;
@@ -633,7 +670,7 @@ function renderFinKpis() {
     kpi("Saiu", show(t.out), showOther(t.out)),
     kpi(rolled ? "Saldo acumulado" : end >= 0 ? "Superávit do mês" : "Déficit do mês", show(end), rolled ? `inclui ${show(carry)} do mês passado` : showOther(end), end >= 0 ? "good" : "bad"),
     kpi("Taxa de poupança", pct(rateSave), "meta: 20% da renda", !isFinite(rateSave) ? "" : rateSave >= 0.2 ? "good" : rateSave >= 0 ? "warn" : "bad"),
-    kpi("Patrimônio", show(worth), `reservas ${show(liquid)} · invest. ${show(worth - liquid)}`),
+    kpi("Patrimônio", show(worth), `reserva ${show(liquid)} · investido ${show(worth - liquid)}`),
     kpi("Reserva de emergência", isFinite(runway) ? runway.toFixed(1).replace(".", ",") + " meses" : "—", "meta: 3 a 6 meses de gastos", !isFinite(runway) ? "" : runway >= 3 ? "good" : runway >= 1 ? "warn" : "bad"),
   );
 
@@ -717,17 +754,18 @@ function renderBudgets() {
   $("budgets").replaceChildren(
     ...BUCKETS.map((b) => {
       const spent = sumUSD(outs.filter((t) => t.cat === b.id));
-      const limit = budgets[b.id] || 0;
+      const bud = budgets[b.id];
+      const limit = budgetUSD(bud);
       const used = limit ? spent / limit : 0;
       const tone = !limit ? "" : used > 1 ? "bad" : used > elapsed + 0.1 ? "warn" : "good";
-      const input = el("input", { type: "number", min: "0", step: "10", placeholder: "limite", value: limit ? Math.round(conv(limit)) : "", ariaLabel: `Limite mensal de ${b.label} em ${sym()}` });
+      const input = el("input", { type: "number", min: "0", step: "10", placeholder: "limite", value: bud && bud.amount > 0 ? bud.amount : "", ariaLabel: `Limite mensal de ${b.label}` });
       input.addEventListener("change", () => {
         const v = parseFloat(input.value);
-        if (v > 0) budgets[b.id] = fin.base === "BRL" ? v / rate() : v;
-        else delete budgets[b.id];
+        budgets[b.id] = { amount: v > 0 ? v : 0, cur: bud?.cur || fin.base };
         saveFinance();
         renderBudgets();
       });
+      const budCur = curSelect(bud?.cur || fin.base, (v) => { budgets[b.id] = { amount: bud?.amount || 0, cur: v }; saveFinance(); renderBudgets(); }, `Moeda do limite de ${b.label}`);
       const items = outs.filter((t) => t.cat === b.id).sort((x, y) => y.date.localeCompare(x.date));
       const open = !!fin.open[b.id];
       const toggle = el("button", { type: "button", className: "link", textContent: open ? "esconder" : `${items.length} lançamento${items.length === 1 ? "" : "s"}` });
@@ -736,7 +774,7 @@ function renderBudgets() {
         el("div", { className: "budget-head" },
           el("span", { className: "budget-name", textContent: b.label }),
           el("strong", { textContent: show(spent) }),
-          el("span", { className: "muted" }, "de ", input, " ", sym())),
+          el("span", { className: "muted inline-tight" }, "de ", budCur, input)),
         el("div", { className: "progress" }, el("span", { style: `width:${Math.min(100, used * 100)}%` }),
           limit && isCurrent ? el("i", { className: "pace", style: `left:${elapsed * 100}%`, title: "Ritmo esperado até hoje" }) : null),
         el("div", { className: "budget-foot" },
@@ -757,7 +795,7 @@ function renderBills() {
       const paid = tx.find((t) => t.bill === bill.id && t.date.startsWith(month));
       const name = el("input", { className: "plain", value: bill.name, ariaLabel: "Nome" });
       name.addEventListener("change", () => { bill.name = name.value.trim() || bill.name; saveFinance(); });
-      const amount = el("input", { type: "number", step: "0.01", min: "0", value: bill.amount ?? "", placeholder: "US$", ariaLabel: "Valor em US$" });
+      const amount = el("input", { type: "number", step: "0.01", min: "0", value: bill.amount ?? "", placeholder: "valor", ariaLabel: "Valor" });
       amount.addEventListener("change", () => { bill.amount = amount.value === "" ? null : parseFloat(amount.value); saveFinance(); });
       const day = el("input", { type: "number", min: "1", max: "31", value: bill.day ?? "", placeholder: "dia", ariaLabel: "Dia do vencimento" });
       day.addEventListener("change", () => { bill.day = day.value === "" ? null : parseInt(day.value, 10); saveFinance(); renderFinance(); });
@@ -781,7 +819,7 @@ function renderBills() {
           if (bill.auto) bill.skip = [...(bill.skip || []), month];
         } else {
           if (!(bill.amount > 0)) { amount.focus(); return; }
-          tx.push({ id: uid(), date: bill.day ? billDate(bill, month) : entryDate(), desc: bill.name, kind: "out", cat: "fixed", amount: bill.amount, cur: "USD", bill: bill.id });
+          tx.push({ id: uid(), date: bill.day ? billDate(bill, month) : entryDate(), desc: bill.name, kind: "out", cat: "fixed", amount: bill.amount, cur: bill.cur || "USD", bill: bill.id });
           if (bill.skip) bill.skip = bill.skip.filter((m) => m !== month);
         }
         saveFinance();
@@ -789,7 +827,7 @@ function renderBills() {
       });
       return el("li", { className: paid ? "paid" : "" },
         el("div", { className: "row-main" }, name, chip),
-        el("div", { className: "row-sub" }, el("label", { className: "field" }, "US$", amount), el("label", { className: "field" }, "dia", day), auto, pay,
+        el("div", { className: "row-sub" }, el("span", { className: "field" }, curSelect(bill.cur, (v) => { bill.cur = v; saveFinance(); renderFinance(); }, "Moeda da conta fixa"), amount), el("label", { className: "field" }, "dia", day), auto, pay,
           xBtn("Remover conta fixa", () => { bills = bills.filter((b) => b !== bill); saveFinance(); renderFinance(); })));
     })
   );
@@ -797,50 +835,135 @@ function renderBills() {
 $("bills-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const f = e.target;
-  bills.push({ id: uid(), name: f.name.value.trim(), amount: f.amount.value === "" ? null : parseFloat(f.amount.value), day: f.day.value === "" ? null : parseInt(f.day.value, 10) });
+  bills.push({ id: uid(), name: f.name.value.trim(), cur: f.cur.value, amount: f.amount.value === "" ? null : parseFloat(f.amount.value), day: f.day.value === "" ? null : parseInt(f.day.value, 10) });
   saveFinance();
   f.reset();
   renderFinance();
 });
 
+const goalLabel = (id) => GOALS.find((g) => g.id === id)?.label || "Sem objetivo";
+
 function renderAccounts() {
   const month = monthKey();
-  const body = $("accounts-body");
-  body.replaceChildren(
-    ...accounts.map((acc) => {
-      const { balance } = accountBalance(acc);
-      const other = acc.cur === "BRL" ? "USD" : "BRL";
-      const earned = yields.filter((y) => y.acc === acc.id && y.date.startsWith(month)).reduce((a, y) => a + y.amount, 0);
-      const name = el("input", { className: "plain", value: acc.name, ariaLabel: "Nome da conta" });
-      name.addEventListener("change", () => { acc.name = name.value.trim() || acc.name; saveFinance(); renderFinance(); });
-      const panelBtn = (key, label) => {
-        const b = el("button", { type: "button", className: "btn", textContent: label, ariaPressed: String(fin.open["acc-" + acc.id] === key) });
-        b.addEventListener("click", () => { fin.open["acc-" + acc.id] = fin.open["acc-" + acc.id] === key ? null : key; renderAccounts(); });
-        return b;
-      };
-      const row = el("tr", {},
-        el("td", {}, name),
-        el("td", {}, el("span", { className: "chip " + (acc.type === "invest" ? "prio-baixa" : ""), textContent: acc.type === "invest" ? "Investimento" : "Reserva" }), " ", el("span", { className: "muted", textContent: acc.cur })),
-        el("td", { className: "num" }, el("strong", { textContent: money(balance, acc.cur) })),
-        el("td", { className: "num muted", textContent: "≈ " + money(toCur(balance, acc.cur, other), other) }),
-        el("td", { className: "num " + (earned > 0 ? "pos" : earned < 0 ? "neg" : "muted"), textContent: acc.type === "invest" ? (earned < 0 ? "−" : "+") + money(Math.abs(earned), acc.cur) : "—" }),
-        el("td", { className: "actions" }, panelBtn("move", "Depositar / resgatar"), acc.type === "invest" ? panelBtn("yield", "Rendimento") : null, panelBtn("base", "Saldo base")));
-      const open = fin.open["acc-" + acc.id];
-      if (!open) return [row];
-      return [row, el("tr", { className: "panel-row" }, el("td", { colSpan: 6 }, accountPanel(acc, open, balance)))];
-    }).flat()
-  );
-  const saved = totalUSD("savings"), inv = totalUSD("invest");
+  const spend = avgMonthlySpend();
+  const rows = [];
+  const groups = [...GOALS, { id: null, label: "Sem objetivo", hint: "defina em Editar" }];
+  groups.forEach((g) => {
+    const list = accounts.filter((a) => (g.id ? a.goal === g.id : !GOALS.some((x) => x.id === a.goal)));
+    if (!list.length) return;
+    const sub = sumAccUSD(list);
+    let hint = g.hint;
+    if (g.id === "reserva" && spend > 0) hint += ` · cobre ${(sub / spend).toFixed(1).replace(".", ",")} meses de gastos`;
+    rows.push(el("tr", { className: "group-row" },
+      el("td", { colSpan: 4 }, el("strong", { textContent: g.label }), el("span", { className: "muted", textContent: " · " + hint })),
+      el("td", { className: "num" }, el("strong", { textContent: show(sub) })),
+      el("td", { colSpan: 2 })));
+    list.forEach((acc) => rows.push(...accountRows(acc, month)));
+  });
+  $("accounts-body").replaceChildren(...rows);
+  if (!accounts.length) $("accounts-body").append(el("tr", {}, el("td", { colSpan: 7, className: "empty", textContent: "Nenhuma conta cadastrada." })));
+  const total = totalUSD(), res = reserveUSD();
   const earnedBRL = yields.filter((y) => y.date.startsWith(month)).reduce((a, y) => a + toCur(y.amount, accounts.find((x) => x.id === y.acc)?.cur || "BRL", "BRL"), 0);
-  $("savings-total").textContent = `total ${money((saved + inv) * rate(), "BRL")} ≈ ${money(saved + inv, "USD")} · rendeu no mês ${earnedBRL < 0 ? "−" : "+"}${money(Math.abs(earnedBRL), "BRL")}`;
+  $("savings-total").textContent = `total ${show(total)} · reserva ${show(res)} · investido ${show(total - res)} · rendeu no mês ${earnedBRL < 0 ? "−" : "+"}${money(Math.abs(earnedBRL), "BRL")}`;
+  renderWorth();
+}
+
+function accountRows(acc, month) {
+  const { balance } = accountBalance(acc);
+  const other = acc.cur === "BRL" ? "USD" : "BRL";
+  const earned = yields.filter((y) => y.acc === acc.id && y.date.startsWith(month)).reduce((a, y) => a + y.amount, 0);
+  const name = el("input", { className: "plain", value: acc.name, ariaLabel: "Nome da conta" });
+  name.addEventListener("change", () => { acc.name = name.value.trim() || acc.name; saveFinance(); renderFinance(); });
+  const panelBtn = (key, label) => {
+    const b = el("button", { type: "button", className: "btn", textContent: label, ariaPressed: String(fin.open["acc-" + acc.id] === key) });
+    b.addEventListener("click", () => { fin.open["acc-" + acc.id] = fin.open["acc-" + acc.id] === key ? null : key; renderAccounts(); });
+    return b;
+  };
+  let liq = el("span", { className: "muted", textContent: "diária" });
+  if (acc.liquidity === "vencimento") {
+    const d = acc.maturity ? daysUntil(parseIso(acc.maturity)) : null;
+    liq = el("span", { className: "chip " + (d != null && d >= 0 && d <= 30 ? "warn" : ""), textContent: acc.maturity ? `vence ${shortDate(acc.maturity)}/${acc.maturity.slice(2, 4)}` : "no vencimento" });
+  }
+  const meta = [acc.inst, acc.rateNote].filter(Boolean).join(" · ");
+  const row = el("tr", {},
+    el("td", {}, name, meta ? el("small", { className: "acc-meta", textContent: meta }) : null),
+    el("td", {}, el("span", { className: "chip", textContent: acc.kind || "—" })),
+    el("td", {}, liq),
+    el("td", {}, curSelect(acc.cur, (v) => { acc.cur = v; saveFinance(); renderFinance(); }, `Moeda de ${acc.name}`)),
+    el("td", { className: "num" }, el("strong", { textContent: money(balance, acc.cur) }), el("small", { className: "acc-meta", textContent: "≈ " + money(toCur(balance, acc.cur, other), other) })),
+    el("td", { className: "num " + (earned > 0 ? "pos" : earned < 0 ? "neg" : "muted"), textContent: (earned < 0 ? "−" : "+") + money(Math.abs(earned), acc.cur) }),
+    el("td", { className: "actions" }, panelBtn("move", "Aporte / resgate"), panelBtn("yield", "Atualizar saldo"), panelBtn("edit", "Editar")));
+  const open = fin.open["acc-" + acc.id];
+  if (!open) return [row];
+  return [row, el("tr", { className: "panel-row" }, el("td", { colSpan: 7 }, accountPanel(acc, open, accountBalance(acc).balance)))];
+}
+
+// Patrimônio ao fim de cada um dos últimos 12 meses, separando a reserva do resto.
+function renderWorth() {
+  const months = [...Array(12)].map((_, i) => shiftMonth(monthKey(), i - 11));
+  const endOf = (m) => { const d = parseIso(m + "-01"); return iso(new Date(d.getFullYear(), d.getMonth() + 1, 0)); };
+  const data = months.map((m) => {
+    const end = endOf(m);
+    const res = accounts.filter(isReserve).reduce((a, acc) => a + toCur(accountBalanceAt(acc, end), acc.cur, "USD"), 0);
+    const all = accounts.reduce((a, acc) => a + toCur(accountBalanceAt(acc, end), acc.cur, "USD"), 0);
+    return { m, res, inv: all - res, all };
+  });
+  const max = Math.max(1, ...data.map((d) => d.all)) * 1.15;
+  const L = 10, R = 710, top = 16, bottom = 168;
+  const slot = (R - L) / months.length, w = slot * 0.56;
+  const y = (v) => bottom - (v / max) * (bottom - top);
+  const fmt = (v) => `${fin.base === "BRL" ? "R$" : "$"}${Math.round(conv(v)).toLocaleString(fin.base === "BRL" ? "pt-BR" : "en-US")}`;
+  let out = `<line x1="${L}" x2="${R}" y1="${bottom}" y2="${bottom}" class="zero" />`;
+  data.forEach((d, i) => {
+    const x = L + slot * i + (slot - w) / 2;
+    const cur = i === data.length - 1;
+    out += `<rect x="${x}" y="${y(d.res)}" width="${w}" height="${bottom - y(d.res)}" class="bar-res${cur ? " cur" : ""}"><title>${monthLabel(d.m)}: reserva ${fmt(d.res)}</title></rect>`;
+    out += `<rect x="${x}" y="${y(d.all)}" width="${w}" height="${y(d.res) - y(d.all)}" class="bar-inv${cur ? " cur" : ""}"><title>${monthLabel(d.m)}: investido ${fmt(d.inv)}</title></rect>`;
+    if (cur || i === 0) out += `<text x="${x + w / 2}" y="${y(d.all) - 6}" text-anchor="middle" class="val">${fmt(d.all)}</text>`;
+    out += `<text x="${x + w / 2}" y="188" text-anchor="middle" class="lab${cur ? " cur" : ""}">${monthLabel(d.m, { month: "short" })}</text>`;
+  });
+  $("worth-chart").innerHTML = out;
+  const last = data[data.length - 1], prev = data[data.length - 2], first = data[0];
+  const diff = (a, b) => `${a - b < 0 ? "−" : "+"}${fmt(Math.abs(a - b))}`;
+  $("worth-note").replaceChildren(
+    el("span", { className: "legend-dot res" }), " Reserva de emergência  ",
+    el("span", { className: "legend-dot inv" }), ` Demais objetivos · vs. mês anterior ${diff(last.all, prev.all)} · em 12 meses ${diff(last.all, first.all)} · na cotação de hoje`);
 }
 
 function accountPanel(acc, kind, balance) {
   const s = acc.cur === "BRL" ? "R$" : "US$";
-  if (kind === "base") {
-    const base = el("input", { type: "number", step: "0.01", value: acc.base || "", placeholder: "0", ariaLabel: `Saldo base em ${acc.cur}` });
-    base.addEventListener("change", () => { acc.base = parseFloat(base.value) || 0; saveFinance(); renderFinance(); });
-    return el("div", { className: "inline" }, el("span", { className: "muted", textContent: `Saldo inicial (${s}), antes dos lançamentos:` }), base);
+  if (kind === "edit") {
+    const commit = () => { saveFinance(); renderFinance(); };
+    const text = (key, placeholder, label) => {
+      const i = el("input", { type: "text", value: acc[key] || "", placeholder, ariaLabel: label });
+      i.addEventListener("change", () => { acc[key] = i.value.trim(); commit(); });
+      return el("label", { className: "edit-field" }, el("span", { textContent: label }), i);
+    };
+    const select = (key, options, label, after) => {
+      const sel = el("select", { ariaLabel: label }, ...options.map(([v, l]) => el("option", { value: v, textContent: l })));
+      sel.value = acc[key] || "";
+      sel.addEventListener("change", () => { acc[key] = sel.value; if (after) after(); commit(); });
+      return el("label", { className: "edit-field" }, el("span", { textContent: label }), sel);
+    };
+    const maturity = el("input", { type: "date", value: acc.maturity || "", ariaLabel: "Vencimento" });
+    maturity.addEventListener("change", () => { acc.maturity = maturity.value; commit(); });
+    const base = el("input", { type: "number", step: "0.01", value: acc.base || "", placeholder: "0", ariaLabel: `Saldo inicial em ${acc.cur}` });
+    base.addEventListener("change", () => { acc.base = parseFloat(base.value) || 0; commit(); });
+    const del = el("button", { type: "button", className: "btn danger", textContent: "Remover conta" });
+    del.addEventListener("click", () => {
+      if (!confirm(`Remover "${acc.name}"? Os lançamentos dela continuam no histórico.`)) return;
+      accounts = accounts.filter((x) => x !== acc);
+      commit();
+    });
+    return el("div", { className: "edit-grid" },
+      text("inst", "ex.: C6 Bank", "Instituição"),
+      select("kind", INVEST_KINDS.map((k) => [k, k]), "Tipo"),
+      text("rateNote", "ex.: 102% do CDI", "Rentabilidade"),
+      select("goal", GOALS.map((g) => [g.id, g.label]), "Objetivo", () => { acc.type = acc.goal === "reserva" ? "savings" : "invest"; }),
+      select("liquidity", [["diaria", "Diária"], ["vencimento", "No vencimento"]], "Liquidez"),
+      el("label", { className: "edit-field" }, el("span", { textContent: "Vencimento" }), maturity),
+      el("label", { className: "edit-field", title: "Quanto a conta já tinha quando você começou a usar o site. Aportes e rendimentos registrados depois são somados a esse valor." }, el("span", { textContent: `Saldo ao começar a usar o site (${s})` }), base),
+      el("div", { className: "edit-field end" }, del));
   }
   if (kind === "move") {
     const mode = el("select", { ariaLabel: "Depósito ou resgate" }, el("option", { value: "in", textContent: "Depósito" }), el("option", { value: "out", textContent: "Resgate" }));
@@ -853,7 +976,7 @@ function accountPanel(acc, kind, balance) {
       saveFinance();
       renderFinance();
     });
-    return el("div", { className: "inline" }, mode, input, btn, el("span", { className: "muted", textContent: "entra nos lançamentos como reserva" }));
+    return el("div", { className: "inline" }, mode, input, btn, el("span", { className: "muted", textContent: "dinheiro que você colocou ou tirou da conta; entra nos lançamentos do mês" }));
   }
   // rendimento: digite quanto rendeu, ou o saldo que o banco mostra
   const month = monthKey();
@@ -871,11 +994,29 @@ function accountPanel(acc, kind, balance) {
   b2.addEventListener("click", () => { const v = parseFloat(bank.value); if (!isNaN(v)) log(v - balance); });
   const hist = yields.filter((y) => y.acc === acc.id && y.date.startsWith(month));
   return el("div", { className: "stack-sm" },
-    el("div", { className: "inline" }, el("span", { className: "muted", textContent: "Quanto rendeu:" }), earned, b1, el("span", { className: "muted", textContent: "ou saldo no banco:" }), bank, b2),
+    el("p", { className: "panel-help", textContent: `Abra o app do banco e digite o saldo que aparece lá. A diferença para o saldo atual daqui (${money(balance, acc.cur)}) entra como rendimento do mês.` }),
+    el("div", { className: "inline" }, el("span", { className: "muted", textContent: "Saldo no banco hoje:" }), bank, b2, el("span", { className: "muted", textContent: "ou só o quanto rendeu:" }), earned, b1),
     hist.length ? el("ul", { className: "mini-list" }, ...hist.map((y) => el("li", {},
       el("span", { className: "muted", textContent: shortDate(y.date) }), el("strong", { textContent: (y.amount < 0 ? "−" : "+") + money(Math.abs(y.amount), acc.cur) }),
       xBtn("Remover rendimento", () => { yields = yields.filter((x) => x !== y); saveFinance(); renderFinance(); })))) : null);
 }
+
+const accountForm = $("account-form");
+accountForm.kind.replaceChildren(...INVEST_KINDS.map((k) => el("option", { value: k, textContent: k })));
+accountForm.kind.value = "CDB";
+accountForm.goal.replaceChildren(...GOALS.map((g) => el("option", { value: g.id, textContent: g.label })));
+accountForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const goal = f.goal.value;
+  accounts.push({
+    id: uid(), name: f.name.value.trim(), inst: f.inst.value.trim(), kind: f.kind.value, goal, liquidity: "diaria",
+    type: goal === "reserva" ? "savings" : "invest", cur: f.cur.value, base: parseFloat(f.base.value) || 0, since: today(),
+  });
+  saveFinance();
+  f.name.value = ""; f.inst.value = ""; f.base.value = "";
+  renderFinance();
+});
 
 const KIND_LABEL = { in: "Entrada", out: "Saída", savings: "Reserva" };
 const catOptions = (kind) =>
@@ -1225,8 +1366,10 @@ function renderHome() {
   const month = t.slice(0, 7);
   bills.filter((b) => b.day && !tx.some((x) => x.bill === b.id && x.date.startsWith(month))).forEach((b) => {
     const date = `${month}-${pad(b.day)}`;
-    if (date <= limit) items.push({ date, area: "Conta", key: "bill", text: `${b.name}${b.amount ? " · " + money(b.amount, "USD") : ""}`, href: "#financas" });
+    if (date <= limit) items.push({ date, area: "Conta", key: "bill", text: `${b.name}${b.amount ? " · " + money(b.amount, b.cur || "USD") : ""}`, href: "#financas" });
   });
+  accounts.filter((a) => a.liquidity === "vencimento" && a.maturity && a.maturity >= t && a.maturity <= limit)
+    .forEach((a) => items.push({ date: a.maturity, area: "Vencimento", key: "deadline", text: `${a.name} vence`, href: "#financas" }));
   PAYDAYS.forEach((p) => { const d = iso(nextPayday(p)); if (d <= limit) items.push({ date: d, area: "Recebimento", key: "pay", text: p.label, href: "#financas" }); });
   items.sort((a, b) => a.date.localeCompare(b.date));
   $("home-agenda").replaceChildren(
