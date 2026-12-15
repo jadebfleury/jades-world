@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Jade's World</title>
     <meta name="description" content="Trabalho, vida financeira e bem-estar da Jade, num lugar só." />
-    <link rel="stylesheet" href="style.css?v=46" />
+    <link rel="stylesheet" href="style.css?v=47" />
   </head>
   <body>
     <div class="app">
@@ -333,7 +333,8 @@
                 </table>
               </div>
               <form class="row-form" id="habit-add">
-                <input name="sticker" type="text" maxlength="4" placeholder="📖" aria-label="Ícone do hábito (emoji)" class="emoji-input" />
+                <button type="button" class="emoji-btn big" id="habit-emoji" aria-label="Escolher ícone do novo hábito" title="Escolher ícone">📌</button>
+                <input name="sticker" type="hidden" />
                 <input name="name" type="text" placeholder="Novo hábito" required aria-label="Nome do hábito" />
                 <button type="submit" class="btn">Adicionar hábito</button>
               </form>
@@ -367,6 +368,6 @@
       </main>
     </div>
 
-    <script src="app.js?v=46"></script>
+    <script src="app.js?v=47"></script>
   </body>
 </html>

@@ -1162,7 +1162,11 @@ function renderHabits() {
         renderWellness();
       });
       return el("tr", {},
-        el("th", { scope: "row" }, el("span", { className: "ico", textContent: h.sticker && h.sticker !== "✓" ? h.sticker : "▫️", ariaHidden: "true" }), h.name.charAt(0).toUpperCase() + h.name.slice(1)),
+        el("th", { scope: "row" }, (() => {
+          const b = el("button", { type: "button", className: "emoji-btn", textContent: habitIcon(h), ariaLabel: `Trocar ícone de ${h.name}`, title: "Trocar ícone" });
+          b.addEventListener("click", () => openEmojiPicker(b, (e) => { h.sticker = e; store.set("habit-list", habitList); renderWellness(); }));
+          return b;
+        })(), h.name.charAt(0).toUpperCase() + h.name.slice(1)),
         ...cells,
         el("td", { className: "num", textContent: `${count}/7` }),
         el("td", { className: "num" }, el("div", { className: "progress thin" }, el("span", { style: `width:${r30 * 100}%` })), el("small", { textContent: pct(r30) })),
@@ -1173,12 +1177,61 @@ function renderHabits() {
 }
 $("habits-prev").addEventListener("click", () => { well.offset--; renderHabits(); });
 $("habits-next").addEventListener("click", () => { well.offset++; renderHabits(); });
+// Seletor de emoji: uma grade com ícones de hábito, ou qualquer emoji digitado/colado.
+const HABIT_EMOJIS = ["💧", "🥗", "🍎", "☕", "🏋️", "🏃‍♀️", "🚶‍♀️", "🚴‍♀️", "🏊‍♀️", "🧘‍♀️", "😴", "🛏️", "📖", "📚", "📰", "✍️", "🧠", "🕯️", "🙏", "🎧", "🎨", "🎹", "💻", "🗣️", "💊", "🦷", "🧴", "🧹", "🌞", "📵", "🚭", "💰"];
+const habitIcon = (h) => (h.sticker && h.sticker !== "✓" && h.sticker !== true ? h.sticker : "▫️");
+// Primeiro "caractere visível" do texto, sem quebrar emojis compostos (ex.: 🧘‍♀️).
+const firstGrapheme = (text) => {
+  const t = (text || "").trim();
+  if (!t) return "";
+  if (window.Intl && Intl.Segmenter) return [...new Intl.Segmenter("pt", { granularity: "grapheme" }).segment(t)][0].segment;
+  return Array.from(t)[0];
+};
+let pickerEl = null;
+function closeEmojiPicker() {
+  pickerEl?.remove();
+  pickerEl = null;
+  document.removeEventListener("pointerdown", outsidePicker, true);
+}
+function outsidePicker(e) {
+  if (pickerEl && !pickerEl.contains(e.target) && !e.target.closest(".emoji-btn")) closeEmojiPicker();
+}
+function openEmojiPicker(anchor, onPick) {
+  const wasOpen = pickerEl && pickerEl.dataset.for === anchor.ariaLabel;
+  closeEmojiPicker();
+  if (wasOpen) return;
+  const pick = (e) => { if (e) onPick(e); closeEmojiPicker(); };
+  const own = el("input", { type: "text", placeholder: "ou cole outro emoji", ariaLabel: "Outro emoji" });
+  own.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); pick(firstGrapheme(own.value)); } if (e.key === "Escape") closeEmojiPicker(); });
+  pickerEl = el("div", { className: "emoji-picker", role: "dialog", ariaLabel: "Escolher ícone" },
+    el("div", { className: "emoji-grid" }, ...HABIT_EMOJIS.map((e) => {
+      const b = el("button", { type: "button", textContent: e, ariaLabel: e });
+      b.addEventListener("click", () => pick(e));
+      return b;
+    })),
+    el("div", { className: "emoji-own" }, own, (() => { const b = el("button", { type: "button", className: "btn", textContent: "Usar" }); b.addEventListener("click", () => pick(firstGrapheme(own.value))); return b; })()));
+  pickerEl.dataset.for = anchor.ariaLabel;
+  document.body.append(pickerEl);
+  const r = anchor.getBoundingClientRect();
+  const left = Math.min(r.left + window.scrollX, window.scrollX + document.documentElement.clientWidth - pickerEl.offsetWidth - 8);
+  pickerEl.style.left = Math.max(8, left) + "px";
+  pickerEl.style.top = r.bottom + window.scrollY + 6 + "px";
+  setTimeout(() => document.addEventListener("pointerdown", outsidePicker, true));
+}
+function newHabitEmoji(e) {
+  $("habit-add").sticker.value = e;
+  $("habit-emoji").textContent = e;
+}
+$("habit-emoji").addEventListener("click", () => openEmojiPicker($("habit-emoji"), newHabitEmoji));
+newHabitEmoji("📌");
+
 $("habit-add").addEventListener("submit", (e) => {
   e.preventDefault();
   const f = e.target;
   const name = f.name.value.trim();
   if (!name || habitList.some((h) => h.name === name)) return;
-  habitList.push({ name, sticker: f.sticker.value.trim() || "▫️" });
+  habitList.push({ name, sticker: f.sticker.value || "▫️" });
+  newHabitEmoji("📌");
   store.set("habit-list", habitList);
   f.reset();
   renderWellness();
@@ -1388,7 +1441,7 @@ function renderHome() {
     ...habitList.map((h) => {
       const cb = el("input", { type: "checkbox", checked: isDone(t, h.name) });
       cb.addEventListener("change", () => toggleHabit(t, h));
-      return el("li", {}, el("label", { className: "check" }, cb, el("span", { className: "ico", textContent: h.sticker && h.sticker !== "✓" ? h.sticker : "▫️", ariaHidden: "true" }), h.name.charAt(0).toUpperCase() + h.name.slice(1)));
+      return el("li", {}, el("label", { className: "check" }, cb, el("span", { className: "ico", textContent: habitIcon(h), ariaHidden: "true" }), h.name.charAt(0).toUpperCase() + h.name.slice(1)));
     })
   );
 
